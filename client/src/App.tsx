@@ -28,6 +28,7 @@ const CollectionPage = lazy(() => import("@/pages/collection"));
 const PracticeTestPage = lazy(() => import("@/pages/practice-test"));
 const PracticeTestResultsPage = lazy(() => import("@/pages/practice-test-results"));
 const OpenSciencePage = lazy(() => import("@/pages/open-science").then((m) => ({ default: m.OpenSciencePage })));
+const PlaygroundPage = lazy(() => import("@/pages/playground").then((m) => ({ default: m.PlaygroundPage })));
 // Eager: this page is rendered outside the <Suspense> boundary for signed-out visitors,
 // and a lazy component there throws instead of suspending.
 import AgentsPage from "@/pages/agents";
@@ -128,6 +129,13 @@ function AppContent() {
         </Suspense>
       );
     }
+    if (location === "/playground") {
+      return (
+        <Suspense fallback={<div className="min-h-screen bg-background" />}>
+          <PlaygroundPage />
+        </Suspense>
+      );
+    }
 
     // Explicit auth routes.
     if (location.startsWith("/signin") || location.startsWith("/signup")) {
@@ -180,6 +188,7 @@ function AppContent() {
       <Route path="/rabbit-hole" component={RabbitHolePage} />
       <Route path="/collection" component={CollectionPage} />
       <Route path="/open-science" component={OpenSciencePage} />
+      <Route path="/playground" component={PlaygroundPage} />
       <Route path="/agents" component={AgentsPage} />
       <Route path="/practice-test/:id" component={PracticeTestPage} />
       <Route path="/practice-test/:testId/results/:attemptId" component={PracticeTestResultsPage} />

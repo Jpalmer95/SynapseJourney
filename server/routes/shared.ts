@@ -225,6 +225,8 @@ export const roadmapResponseSchema = z.object({
 export const chatMessageSchema = z.object({
   message: z.string().min(1).max(10000),
   topicId: z.number().int().positive().optional(),
+  unitTitle: z.string().max(300).optional(),
+  depthMode: z.enum(["survey", "standard", "deep", "speed_run"]).optional(),
   history: z.array(z.object({
     role: z.enum(["user", "assistant"]),
     content: z.string(),

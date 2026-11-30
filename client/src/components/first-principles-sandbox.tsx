@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect } from "react";
+import { Link } from "wouter";
 import {
   Sliders,
   Cpu,
@@ -11,6 +12,8 @@ import {
   ChevronDown,
   ChevronUp,
   HelpCircle,
+  ExternalLink,
+  RotateCcw,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -19,16 +22,81 @@ import { LessonMarkdown } from "@/components/lesson-markdown";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 
-interface FirstPrinciplesSandboxProps {
-  topicId: number;
-  topicTitle: string;
-  unitId: number;
-  unitTitle: string;
+export type SandboxDomain = "optics_photonics" | "silicon" | "finance_mba" | "orbital_physics" | "ai_systems";
+
+export const SANDBOX_DOMAIN_META: Record<
+  SandboxDomain,
+  {
+    id: SandboxDomain;
+    label: string;
+    shortLabel: string;
+    tagline: string;
+    experimentPrompt: string;
+    icon: typeof Waves;
+    accentClass: string;
+  }
+> = {
+  optics_photonics: {
+    id: "optics_photonics",
+    label: "Optics & Waveguide Photonics",
+    shortLabel: "Optics / Fiber",
+    tagline: "Step-index fiber V-number cutoff, numerical aperture & birefringence beat length",
+    experimentPrompt: "Try pushing Core Radius from 4.1 µm to 8 µm at 1550 nm — watch the waveguide cross V = 2.405 from Single-Mode into Multimode.",
+    icon: Waves,
+    accentClass: "text-cyan-400",
+  },
+  silicon: {
+    id: "silicon",
+    label: "Silicon PPA & Thermal Envelope",
+    shortLabel: "Silicon PPA",
+    tagline: "CMOS dynamic vs leakage power scaling (CV²f) against spatial frame latency",
+    experimentPrompt: "Drop Vdd by just 150 mV and notice the quadratic drop in dynamic power — then see how much SRAM tile area buys back latency.",
+    icon: Cpu,
+    accentClass: "text-emerald-400",
+  },
+  orbital_physics: {
+    id: "orbital_physics",
+    label: "Orbital Mechanics & Hohmann Transfer",
+    shortLabel: "Physics / Orbital",
+    tagline: "Vis-Viva orbital velocity, two-burn Δv budget, and elliptical transfer coast time",
+    experimentPrompt: "Compare a LEO (400 km) → GEO (35,786 km) transfer vs. raising initial altitude to 1,200 km to see the Oberth / Δv trade-off.",
+    icon: Rocket,
+    accentClass: "text-indigo-400",
+  },
+  ai_systems: {
+    id: "ai_systems",
+    label: "AI Inference Roofline & Quantization",
+    shortLabel: "AI Roofline",
+    tagline: "Memory-bandwidth-bound token decode throughput vs VRAM footprint across precisions",
+    experimentPrompt: "Drop an 8B model from FP16 to INT4 on a 400 GB/s bus — watch decode throughput jump 4× while VRAM drops below 5 GB.",
+    icon: BrainCircuit,
+    accentClass: "text-purple-400",
+  },
+  finance_mba: {
+    id: "finance_mba",
+    label: "Unit Economics & 5-Year DCF",
+    shortLabel: "Unit Econ / DCF",
+    tagline: "Cohort LTV:CAC, payback months, and WACC-discounted cash-flow sensitivity",
+    experimentPrompt: "Cut monthly churn from 4% to 1.5% and compare its compounding impact on 5-year NPV against raising ARPU by 20%.",
+    icon: TrendingUp,
+    accentClass: "text-amber-400",
+  },
+};
+
+export interface FirstPrinciplesSandboxProps {
+  topicId?: number;
+  topicTitle?: string;
+  unitId?: number;
+  unitTitle?: string;
+  /** "lesson" renders ONLY when the course/unit matches a sandbox domain and locks to that domain; "playground" renders freely in the Interactive Playground hub */
+  mode?: "lesson" | "playground";
+  /** Optional explicit domain when embedded in the Playground hub */
+  lockedDomain?: SandboxDomain;
+  /** Hide domain switcher tabs when rendering individual cards in a grid */
+  hideDomainTabs?: boolean;
 }
 
-type SandboxDomain = "optics_photonics" | "silicon" | "finance_mba" | "orbital_physics" | "ai_systems";
-
-function detectSandboxDomain(topicTitle: string, unitTitle: string): { domain: SandboxDomain; matched: boolean } {
+export function detectSandboxDomain(topicTitle: string, unitTitle: string): { domain: SandboxDomain; matched: boolean } {
   const t = `${topicTitle} ${unitTitle}`.toLowerCase();
   if (
     t.includes("optic") ||
@@ -106,23 +174,27 @@ function detectSandboxDomain(topicTitle: string, unitTitle: string): { domain: S
 
 export function FirstPrinciplesSandbox({
   topicId,
-  topicTitle,
+  topicTitle = "",
   unitId,
-  unitTitle,
+  unitTitle = "",
+  mode = "lesson",
+  lockedDomain,
+  hideDomainTabs = false,
 }: FirstPrinciplesSandboxProps) {
   const detection = useMemo(
     () => detectSandboxDomain(topicTitle, unitTitle),
     [topicTitle, unitTitle],
   );
-  const [domain, setDomain] = useState<SandboxDomain>(detection.domain);
-  const [isExpanded, setIsExpanded] = useState<boolean>(detection.matched);
+  const effectiveDefaultDomain: SandboxDomain = lockedDomain || detection.domain;
+  const [domain, setDomain] = useState<SandboxDomain>(effectiveDefaultDomain);
+  const [isExpanded, setIsExpanded] = useState<boolean>(mode === "playground" || detection.matched);
   const [saving, setSaving] = useState(false);
   const { toast } = useToast();
 
   useEffect(() => {
-    setDomain(detection.domain);
-    setIsExpanded(detection.matched);
-  }, [detection.domain, detection.matched, unitId]);
+    setDomain(lockedDomain || detection.domain);
+    setIsExpanded(mode === "playground" || detection.matched);
+  }, [lockedDomain, detection.domain, detection.matched, unitId, mode]);
 
   // 0. Optics / Photonics Waveguide & Fiber Mode Explorer
   const [coreRadiusUm, setCoreRadiusUm] = useState(4.1); // um (SMF-28 ~ 4.1 um)
@@ -292,42 +364,96 @@ export function FirstPrinciplesSandbox({
     }
   };
 
+  // In lesson mode, ONLY show the sandbox when it is genuinely relevant to this course or lesson!
+  if (mode === "lesson" && !lockedDomain && !detection.matched) {
+    return null;
+  }
+
+  const activeMeta = SANDBOX_DOMAIN_META[domain];
+  const ActiveDomainIcon = activeMeta.icon;
+  const showTabs = mode === "playground" && !lockedDomain && !hideDomainTabs;
+  const canSaveArtifact = Boolean(topicId && unitId);
+
+  const resetDefaults = () => {
+    if (domain === "optics_photonics") {
+      setCoreRadiusUm(4.1);
+      setWavelengthNm(1550);
+      setDeltaIndexPct(0.36);
+      setBirefringenceE4(3.0);
+    } else if (domain === "silicon") {
+      setVddMv(750);
+      setFreqMhz(800);
+      setSramTileKb(512);
+    } else if (domain === "finance_mba") {
+      setArpu(120);
+      setGrossMarginPct(75);
+      setMonthlyChurnPct(3.0);
+      setCac(600);
+      setWaccPct(10);
+    } else if (domain === "orbital_physics") {
+      setR1AltKm(400);
+      setR2AltKm(35786);
+    } else {
+      setParamsBillion(8);
+      setBitsPerWeight(4);
+      setMemBwGbs(400);
+    }
+  };
+
   return (
     <Card
       className="border-cyan-500/30 bg-gradient-to-br from-cyan-500/5 via-background to-amber-500/5"
-      data-testid="section-first-principles-sandbox"
+      data-testid={`section-first-principles-sandbox${lockedDomain ? `-${lockedDomain}` : ""}`}
     >
       <CardHeader className="pb-2">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="space-y-1 flex-1 min-w-0">
             <CardTitle className="text-base flex items-center gap-2 flex-wrap">
-              <Sliders className="h-4 w-4 text-cyan-400 shrink-0" />
-              <span>Interactive Parameter Explorer (First-Principles Sandbox)</span>
+              <ActiveDomainIcon className={`h-4 w-4 shrink-0 ${activeMeta.accentClass}`} />
+              <span>
+                {mode === "lesson" || lockedDomain
+                  ? activeMeta.label
+                  : "Interactive First-Principles & Trade-Off Sandbox"}
+              </span>
               <Badge variant="outline" className="text-[10px] border-cyan-500/40 text-cyan-500 dark:text-cyan-400">
-                Optional Tool
+                {mode === "lesson" ? "Topic-Matched Lab" : "Interactive Sliders"}
               </Badge>
             </CardTitle>
             <p className="text-xs text-muted-foreground flex items-start gap-1.5">
               <HelpCircle className="h-3.5 w-3.5 shrink-0 mt-0.5 text-cyan-500/80" />
-              <span>
-                Drag sliders below to test how governing physical or quantitative variables trade off in real time — no coding or AI key required. You can also save parameter snapshots to your Proof-of-Work portfolio.
-              </span>
+              <span>{activeMeta.experimentPrompt}</span>
             </p>
           </div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => setIsExpanded((v) => !v)}
-            className="h-7 text-xs gap-1 shrink-0"
-            data-testid="button-toggle-sandbox"
-          >
-            <span>{isExpanded ? "Hide" : "Open Sandbox"}</span>
-            {isExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-          </Button>
+          <div className="flex items-center gap-1 shrink-0">
+            {isExpanded && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={resetDefaults}
+                className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+                title="Reset sliders to baseline values"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+              </Button>
+            )}
+            {mode === "lesson" && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setIsExpanded((v) => !v)}
+                className="h-7 text-xs gap-1 shrink-0"
+                data-testid="button-toggle-sandbox"
+              >
+                <span>{isExpanded ? "Hide" : "Open Lab"}</span>
+                {isExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+              </Button>
+            )}
+          </div>
         </div>
 
-        {isExpanded && (
+        {isExpanded && showTabs && (
           <div className="flex flex-wrap items-center gap-1 pt-2">
             {(
               [
@@ -794,20 +920,33 @@ export function FirstPrinciplesSandbox({
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border/50">
-            <span className="text-[11px] text-muted-foreground">
-              Save this parameter snapshot as a verifiable deliverable in your Proof-of-Work Dossier.
-            </span>
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-7 text-xs gap-1.5 border-cyan-500/40 text-cyan-600 dark:text-cyan-400 hover:bg-cyan-500/10"
-              disabled={saving}
-              onClick={handleSaveArtifact}
-              data-testid="button-save-sandbox-artifact"
-            >
-              {saving ? <Loader2 className="h-3 w-3 animate-spin" /> : <BookmarkCheck className="h-3.5 w-3.5" />}
-              Save to Proof-of-Work (+25 XP)
-            </Button>
+            {mode === "lesson" ? (
+              <Link
+                href="/playground"
+                className="inline-flex items-center gap-1 text-[11px] text-cyan-600 dark:text-cyan-400 hover:underline"
+              >
+                <Sliders className="h-3 w-3" />
+                <span>Explore all interactive sandboxes in Playground</span>
+                <ExternalLink className="h-3 w-3" />
+              </Link>
+            ) : (
+              <span className="text-[11px] text-muted-foreground">
+                Real-time client-side simulation — zero API key or compute cost.
+              </span>
+            )}
+            {canSaveArtifact && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 text-xs gap-1.5 border-cyan-500/40 text-cyan-600 dark:text-cyan-400 hover:bg-cyan-500/10"
+                disabled={saving}
+                onClick={handleSaveArtifact}
+                data-testid="button-save-sandbox-artifact"
+              >
+                {saving ? <Loader2 className="h-3 w-3 animate-spin" /> : <BookmarkCheck className="h-3.5 w-3.5" />}
+                Save to Proof-of-Work (+25 XP)
+              </Button>
+            )}
           </div>
         </CardContent>
       )}

@@ -1,11 +1,12 @@
 import { Link, useLocation } from "wouter";
-import { Compass, Map, GitBranch, Telescope, User, Sparkles } from "lucide-react";
+import { Compass, Map, GitBranch, Telescope, User, Sparkles, Sliders } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const navItems = [
   { href: "/", icon: Compass, label: "Command" },
   { href: "/map", icon: Map, label: "3D Map" },
   { href: "/pathways", icon: GitBranch, label: "Pathways" },
+  { href: "/playground", icon: Sliders, label: "Playground" },
   { href: "/open-science", icon: Telescope, label: "Science" },
   { href: "/profile", icon: User, label: "Journey" },
 ];

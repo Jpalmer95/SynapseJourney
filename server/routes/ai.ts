@@ -39,6 +39,8 @@ export async function isAdminUser(userId: string): Promise<boolean> {
 const chatMessageSchema = z.object({
   message: z.string().min(1).max(10000),
   topicId: z.number().int().positive().optional(),
+  unitTitle: z.string().max(300).optional(),
+  depthMode: z.enum(["survey", "standard", "deep", "speed_run"]).optional(),
   history: z.array(z.object({
     role: z.enum(["user", "assistant"]),
     content: z.string(),
@@ -64,7 +66,7 @@ app.post("/api/ai/chat", isAuthenticated, async (req: any, res: Response) => {
       });
     }
 
-    const { message, topicId, history, socraticMode, feynmanMode, feynmanGraded, synthesisQuest } = validationResult.data;
+    const { message, topicId, unitTitle, depthMode, history, socraticMode, feynmanMode, feynmanGraded, synthesisQuest } = validationResult.data;
 
     // Get user's preferred AI provider (including BYOK keys, BYOS OAuth subscriptions, or optional Prepaid Credits)
     const userProfile = await storage.getUserProfile(userId);
@@ -105,6 +107,18 @@ app.post("/api/ai/chat", isAuthenticated, async (req: any, res: Response) => {
         topicContext = `The user is currently learning about: ${topic.title}. Description: ${topic.description}. `;
       }
     }
+    if (unitTitle) {
+      topicContext += `Current active lesson unit: "${unitTitle}". `;
+    }
+    const depthInstruction =
+      depthMode === "survey"
+        ? "ACTIVE DEPTH MODE: SURVEY (Intuition First). Lead with crisp mental models, everyday or cross-industry analogies, and big-picture 'why it matters' before introducing notation or equations. Keep jargon explained inline."
+        : depthMode === "deep"
+        ? "ACTIVE DEPTH MODE: DEEP (First-Principles & Frontier Rigor). Do not hand-wave. Use precise notation, derive steps from first principles, highlight assumptions, boundary conditions, failure regimes, and frontier trade-offs."
+        : depthMode === "speed_run"
+        ? "ACTIVE DEPTH MODE: SPEED (High-Velocity Generalist). Be ultra-dense, zero-fluff, high-signal. Lead with the 80/20 structural invariant, crisp bullet takeaways, and sharp active-recall checks."
+        : "ACTIVE DEPTH MODE: STANDARD (Balanced). Combine clear intuition with concrete mechanisms, worked examples, and practical trade-offs.";
+    topicContext += `\n${depthInstruction}\n`;
     try {
       const { getPriorKnowledgeForTopic } = await import("../knowledge-ledger");
       const priorReport = await getPriorKnowledgeForTopic(storage, userId, { topicId, query: message });

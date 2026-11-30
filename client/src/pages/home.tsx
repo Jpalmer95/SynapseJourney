@@ -28,6 +28,7 @@ import {
   ArrowRight,
   Layers,
   Target,
+  Sliders,
 } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import type { Topic, Category, SotaBottleneck, KnowledgeResource } from "@shared/schema";
@@ -111,6 +112,12 @@ export function HomePage() {
                     <Button variant="outline" size="sm" className="h-8 text-xs gap-1.5">
                       <MapIcon className="h-3.5 w-3.5 text-primary" />
                       3D Web ({graphData?.nodes?.length || topics.length})
+                    </Button>
+                  </Link>
+                  <Link href="/playground">
+                    <Button variant="outline" size="sm" className="h-8 text-xs gap-1.5">
+                      <Sliders className="h-3.5 w-3.5 text-cyan-500" />
+                      Playground
                     </Button>
                   </Link>
                   <Link href="/open-science">

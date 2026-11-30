@@ -51,6 +51,7 @@ import {
   Download,
   Clock,
   ShieldCheck,
+  StickyNote,
 } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
@@ -84,6 +85,7 @@ import { FirstPrinciplesSandbox } from "@/components/first-principles-sandbox";
 import { PrerequisiteDiagnostic, type PrerequisiteStep } from "@/components/prerequisite-diagnostic";
 import { FeynmanBlankSheet } from "@/components/feynman-blank-sheet";
 import { SocraticSelfStudy } from "@/components/socratic-self-study";
+import { CourseScratchSheet } from "@/components/course-scratch-sheet";
 import { buildCourseWordMonographHtml, triggerWordDownload } from "@/lib/word-export";
 import type { Topic, Category, LessonContent, NextGenContent } from "@shared/schema";
 
@@ -196,6 +198,8 @@ function parseUnitTierLabel(outline?: string | null): { cleanOutline: string; ti
 
 export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHoleProps) {
   const [showChat, setShowChat] = useState(false);
+  const [showScratchSheet, setShowScratchSheet] = useState(false);
+  const [showSurveyFormalism, setShowSurveyFormalism] = useState(false);
   const [selectedUnit, setSelectedUnit] = useState<LessonUnit | null>(null);
   const [activeTab, setActiveTab] = useState("beginner");
   const [quizAnswers, setQuizAnswers] = useState<Record<number, number>>({});
@@ -476,37 +480,42 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
     },
   });
 
-  /** Instant, free depth mode switcher — never wipes progress and requires no AI key */
+  /** Instant, free live depth switcher — reshapes outline stages, lesson pacing, and AI Tutor rigor without wiping progress */
   const replanDepth = async (intent: string) => {
     const nextView: "full" | "skim" = intent === "speed_run" ? "skim" : "full";
+    const nextPace: "fast_track" | "balanced" | "rigorous" =
+      intent === "survey" ? "fast_track" : intent === "deep" ? "rigorous" : "balanced";
+
     setDepthMode(intent);
     setContentView(nextView);
+    setPaceMode(nextPace);
+    setShowFastTrackExtras(false);
+    setShowSurveyFormalism(false);
     setQuizFirst(intent === "speed_run");
-    if (intent === "deep") {
-      setShowResources(true);
-    }
+    setShowResources(intent === "deep");
     try {
       localStorage.setItem(`synapse_depth_${topic.id}`, intent);
       localStorage.setItem(`synapse_view_${topic.id}`, nextView);
+      localStorage.setItem(`synapse_pace_${topic.id}`, nextPace);
     } catch {
       // ignore storage errors
     }
 
     const modeDesc =
       intent === "survey"
-        ? "Full lessons with Key Takeaways and plain-English Analogies ('Think of it like…') placed first."
+        ? "Intuition-first view: focuses on core stages, surfaces Takeaways, Analogies & Visual Maps up front, and tucks dense derivations behind a 1-click toggle."
         : intent === "speed_run"
-        ? "Rapid review mode — jumps straight to Key Takeaways and Quiz-First active recall."
+        ? "High-velocity mode: adds a stage-jump bar on the outline and opens every lesson in Key Takeaways + Quiz-First active recall."
         : intent === "deep"
-        ? "Graduate/research rigor — full derivations, worked examples, and primary literature expanded automatically."
-        : "Balanced curriculum — complete concepts, visual maps, analogies, worked examples, and quizzes.";
+        ? "First-principles rigor: unlocks all stages, full derivations, worked examples, and auto-expands primary research literature."
+        : "Balanced progression: all stages in linear order with full concepts, visual maps, analogies, worked examples, and quizzes.";
 
     toast({
       title: `Depth set to ${intent === "speed_run" ? "Speed" : intent.charAt(0).toUpperCase() + intent.slice(1)}`,
       description: modeDesc,
     });
 
-    await saveTopicPrefs({ depthMode: intent, contentView: nextView });
+    await saveTopicPrefs({ depthMode: intent, contentView: nextView, paceMode: nextPace });
   };
 
   const generateQuiz = async () => {
@@ -914,6 +923,7 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
       setQuizSubmitted(false);
       // In Deep or Rigorous Depth mode, automatically expand primary literature ("Go Deeper")
       setShowResources(depthMode === "deep" || paceMode === "rigorous");
+      setShowSurveyFormalism(false);
       setOnDemandQuiz(null);
     }
   }, [selectedUnit?.id, depthMode, paceMode]);
@@ -1245,6 +1255,63 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
               </Badge>
               <h1 className="text-lg font-semibold truncate">{selectedUnit.title}</h1>
             </div>
+            {/* Live Mid-Lesson Depth Switcher — shift pace on the fly without leaving the lesson */}
+            <div
+              className="hidden lg:inline-flex items-center rounded-full border border-border bg-muted/40 p-0.5 gap-0.5 shrink-0"
+              aria-label="Live lesson depth"
+              data-testid="lesson-inline-depth-switcher"
+            >
+              {DEPTH_MODES.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  title={m.hint}
+                  onClick={() => replanDepth(m.id)}
+                  className={cn(
+                    "text-[11px] px-2 py-0.5 rounded-full transition-colors",
+                    depthMode === m.id
+                      ? "bg-primary text-primary-foreground font-medium"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                  data-testid={`lesson-chip-depth-${m.id}`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setShowChat(false);
+                setShowScratchSheet((v) => !v);
+              }}
+              className={cn(
+                "gap-1.5 shrink-0 text-xs",
+                showScratchSheet
+                  ? "border-amber-500/60 bg-amber-500/15 text-amber-600 dark:text-amber-300"
+                  : "border-amber-500/30 text-amber-600 dark:text-amber-400 hover:bg-amber-500/10",
+              )}
+              title="Open your free-form per-course Scratch Sheet (notes + doodle canvas)"
+              data-testid="button-open-scratch-sheet-lesson"
+            >
+              <StickyNote className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Scratch Sheet</span>
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setShowScratchSheet(false);
+                setShowChat((v) => !v);
+              }}
+              className="gap-1.5 shrink-0 text-xs"
+              title="Open AI Tutor Studio (Direct, Socratic, or Feynman)"
+              data-testid="button-open-ai-chat-lesson"
+            >
+              <MessageCircle className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">Tutor</span>
+            </Button>
             <Button
               variant="outline"
               size="sm"
@@ -1929,16 +1996,27 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
                     data-testid="banner-survey-mode"
                   >
                     <span>
-                      <strong>Survey Mode (Intuition First):</strong> Key Takeaways and the plain-English Analogy (&ldquo;Think of it like…&rdquo;) appear first below, followed by the full Concept derivation and Worked Example.
+                      <strong>Survey Mode (Intuition First):</strong> Key Takeaways, plain-English Analogy, and Visual Map lead this lesson. Dense formal derivations &amp; worked examples stay tucked until you want them.
                     </span>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="h-7 text-xs shrink-0"
-                      onClick={() => replanDepth("standard")}
-                    >
-                      Switch to Standard
-                    </Button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 text-xs"
+                        onClick={() => setShowSurveyFormalism((v) => !v)}
+                        data-testid="button-toggle-survey-formalism"
+                      >
+                        {showSurveyFormalism ? "Hide Formalism" : "Expand Derivation & Example"}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 text-xs"
+                        onClick={() => replanDepth("standard")}
+                      >
+                        Standard
+                      </Button>
+                    </div>
                   </div>
                 )}
 
@@ -2071,8 +2149,32 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
                   );
                 })()}
 
+                {/* In Survey Mode, show Visual Map right after Analogy, then offer a 1-click Formal Derivation expander */}
+                {contentView === "full" && depthMode === "survey" && (lessonContent.concept || lessonContent.example?.content) && !showSurveyFormalism && (
+                  <div className="rounded-lg border border-dashed border-cyan-500/35 bg-cyan-500/5 p-4 flex flex-wrap items-center justify-between gap-3">
+                    <div className="space-y-0.5 text-xs">
+                      <p className="font-semibold text-foreground">
+                        Ready for the formal Concept derivation &amp; Worked Example?
+                      </p>
+                      <p className="text-muted-foreground">
+                        Hidden by default in Survey Mode so you can lock in the intuition &amp; visual map first.
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-8 text-xs shrink-0 border-cyan-500/40 text-cyan-600 dark:text-cyan-400"
+                      onClick={() => setShowSurveyFormalism(true)}
+                      data-testid="button-expand-survey-formalism"
+                    >
+                      <ChevronDown className="h-3.5 w-3.5 mr-1" />
+                      Show Concept &amp; Worked Example
+                    </Button>
+                  </div>
+                )}
+
                 {/* Concept Section */}
-                {contentView === "full" && lessonContent.concept && (() => {
+                {contentView === "full" && (depthMode !== "survey" || showSurveyFormalism) && lessonContent.concept && (() => {
                   const cIdx = sectionIndexMap["Concept"] ?? -1;
                   const cActive = isTtsSpeaking && cIdx >= 0 && currentSectionIndex === cIdx;
                   return (
@@ -2166,7 +2268,7 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
                 })()}
 
                 {/* Example Section */}
-                {contentView === "full" && lessonContent.example?.content && (() => {
+                {contentView === "full" && (depthMode !== "survey" || showSurveyFormalism) && lessonContent.example?.content && (() => {
                   const exLabel = lessonContent.example.title || "Example";
                   const exIdx = sectionIndexMap[exLabel] ?? -1;
                   const exActive = isTtsSpeaking && exIdx >= 0 && currentSectionIndex === exIdx;
@@ -2588,20 +2690,35 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
 
         <AnimatePresence>
           {showChat && (
-          <AiChat
-            topic={topic}
-            onClose={() => {
-              setShowChat(false);
-              setChatInitialDraft("");
-            }}
-            initialTutorMode={tutorMode === "socratic" || tutorMode === "feynman" ? tutorMode : "direct"}
-            onTutorModeChange={(mode) => {
-              setTutorMode(mode);
-              saveTopicPrefs({ tutorMode: mode });
-            }}
-            initialDraft={chatInitialDraft}
-          />
-        )}
+            <AiChat
+              topic={topic}
+              unitTitle={selectedUnit.title}
+              depthMode={depthMode}
+              onClose={() => {
+                setShowChat(false);
+                setChatInitialDraft("");
+              }}
+              initialTutorMode={tutorMode === "socratic" || tutorMode === "feynman" ? tutorMode : "direct"}
+              onTutorModeChange={(mode) => {
+                setTutorMode(mode);
+                saveTopicPrefs({ tutorMode: mode });
+              }}
+              initialDraft={chatInitialDraft}
+            />
+          )}
+          {showScratchSheet && (
+            <CourseScratchSheet
+              topicId={topic.id}
+              topicTitle={topic.title}
+              activeUnitTitle={selectedUnit.title}
+              onClose={() => setShowScratchSheet(false)}
+              onSendToTutor={(draft) => {
+                setShowScratchSheet(false);
+                setChatInitialDraft(`Here are my scratch notes on "${selectedUnit.title}":\n\n${draft}\n\nHelp me refine or pressure-test these ideas.`);
+                setShowChat(true);
+              }}
+            />
+          )}
         </AnimatePresence>
       </motion.div>
     );
@@ -2663,8 +2780,31 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
             )}
             <Button
               variant="outline"
+              size="sm"
+              onClick={() => {
+                setShowChat(false);
+                setShowScratchSheet((v) => !v);
+              }}
+              className={cn(
+                "h-9 gap-1.5 text-xs",
+                showScratchSheet
+                  ? "border-amber-500/60 bg-amber-500/15 text-amber-600 dark:text-amber-300"
+                  : "border-amber-500/30 text-amber-600 dark:text-amber-400 hover:bg-amber-500/10",
+              )}
+              title="Open free-form per-course Scratch Sheet (notes + doodle canvas)"
+              data-testid="button-open-scratch-sheet"
+            >
+              <StickyNote className="h-4 w-4" />
+              <span className="hidden sm:inline">Scratch Sheet</span>
+            </Button>
+            <Button
+              variant="outline"
               size="icon"
-              onClick={() => setShowChat(true)}
+              onClick={() => {
+                setShowScratchSheet(false);
+                setShowChat((v) => !v);
+              }}
+              title="Open AI Tutor Studio"
               data-testid="button-open-ai-chat"
             >
               <MessageCircle className="h-5 w-5" />
@@ -2817,22 +2957,25 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div className="space-y-1.5 rounded-md bg-background/80 p-3 border border-border/60">
                     <div className="font-semibold uppercase tracking-wider text-[11px] text-primary">
-                      DEPTH — Controls how each lesson is presented
+                      DEPTH — Live Course &amp; Lesson Pacing (Zero AI Cost)
                     </div>
                     <ul className="space-y-1.5 text-muted-foreground">
                       <li>
-                        <strong className="text-foreground">Survey:</strong> Full lessons with plain-English analogies (&ldquo;Think of it like…&rdquo;) and key takeaways placed <em>first</em>, before dense mathematical derivations.
+                        <strong className="text-foreground">Survey:</strong> Focuses the outline on core intuition stages and leads lessons with Key Takeaways, Analogy &amp; Visual Map (tucking dense derivations behind a 1-click toggle).
                       </li>
                       <li>
-                        <strong className="text-foreground">Standard:</strong> Balanced progression — Key Takeaways → Concept → Visual Map → Analogy → Worked Example → Quiz.
+                        <strong className="text-foreground">Standard:</strong> Full progression across every stage — Key Takeaways → Concept → Visual Map → Analogy → Worked Example → Quiz.
                       </li>
                       <li>
-                        <strong className="text-foreground">Deep:</strong> Full graduate/research rigor, complete equations, edge cases, and primary literature.
+                        <strong className="text-foreground">Deep:</strong> Unlocks all stages, full mathematical derivations, auto-expands Go Deeper primary literature, and sets the AI Tutor to first-principles rigor.
                       </li>
                       <li>
-                        <strong className="text-foreground">Speed:</strong> Rapid review mode — skims straight to Key Takeaways and the comprehension quiz first.
+                        <strong className="text-foreground">Speed:</strong> Built for rapid generalists — unlocks a quick stage-jump bar on the outline and opens lessons in Takeaways + Quiz-First active recall.
                       </li>
                     </ul>
+                    <p className="text-[10px] text-muted-foreground pt-1 border-t border-border/50">
+                      Need more or fewer total units? Set <strong>Course Length</strong> (Quick 3–5 · Standard 8–12 · Deep 16–24) when creating a course, or click <strong>+ Depth Branch</strong> anytime to append new units.
+                    </p>
                   </div>
                   <div className="space-y-1.5 rounded-md bg-background/80 p-3 border border-border/60">
                     <div className="font-semibold uppercase tracking-wider text-[11px] text-amber-400">
@@ -3450,15 +3593,47 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
               {outlineViewMode === "linear" ? (
                 /* Mode 2: Generalized Sequential Linear Course Spine (Intro Course -> Sequentially Advanced) */
                 <div className="space-y-6" data-testid="linear-course-spine">
+                  {/* Speed Mode Rapid Generalist Stage-Jump Strip */}
+                  {depthMode === "speed_run" && availableDifficulties.length > 1 && (
+                    <div
+                      className="rounded-lg border border-primary/35 bg-primary/5 p-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+                      data-testid="bar-speed-stage-jump"
+                    >
+                      <span className="text-muted-foreground">
+                        <strong className="text-foreground">Speed Mode:</strong> Every lesson opens Quiz-First + Key Takeaways. Already know the basics? Jump straight to a stage:
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {availableDifficulties.map((diff, idx) => {
+                          const firstInStage = orderedLinearUnits.find((u) => u.difficulty === diff && !u.locked);
+                          const label = tierLabelsByDifficulty[diff] || `Stage ${idx + 1}`;
+                          return (
+                            <Button
+                              key={diff}
+                              size="sm"
+                              variant="outline"
+                              className="h-6 px-2 text-[11px]"
+                              disabled={!firstInStage}
+                              onClick={() => firstInStage && handleStartUnit(firstInStage)}
+                            >
+                              {idx + 1}. {label.replace(/^Stage \d+:\s*/, "").slice(0, 18)}
+                            </Button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   {(() => {
-                    const visibleDifficulties =
-                      paceMode === "fast_track" && !showFastTrackExtras && availableDifficulties.length > 2
-                        ? availableDifficulties.slice(0, 2)
-                        : availableDifficulties;
-                    const hiddenCount =
-                      paceMode === "fast_track" && !showFastTrackExtras && availableDifficulties.length > 2
-                        ? orderedLinearUnits.filter((u) => !visibleDifficulties.includes(u.difficulty as any)).length
-                        : 0;
+                    const isStageFiltered =
+                      (paceMode === "fast_track" || depthMode === "survey") &&
+                      !showFastTrackExtras &&
+                      availableDifficulties.length > 2;
+                    const visibleDifficulties = isStageFiltered
+                      ? availableDifficulties.slice(0, 2)
+                      : availableDifficulties;
+                    const hiddenCount = isStageFiltered
+                      ? orderedLinearUnits.filter((u) => !visibleDifficulties.includes(u.difficulty as any)).length
+                      : 0;
 
                     return (
                       <>
@@ -3639,7 +3814,7 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
                   {hiddenCount > 0 && (
                     <div className="rounded-lg border border-dashed border-cyan-500/40 bg-cyan-500/5 p-3.5 flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs text-muted-foreground">
-                        <strong>Fast-Track Mode:</strong> {hiddenCount} optional Advanced / Frontier lesson{hiddenCount === 1 ? "" : "s"} hidden to keep your core path focused.
+                        <strong>{depthMode === "survey" ? "Survey Mode" : "Fast-Track Mode"}:</strong> {hiddenCount} Advanced / Frontier lesson{hiddenCount === 1 ? "" : "s"} tucked below to keep your intuition &amp; core path focused.
                       </span>
                       <div className="flex items-center gap-2">
                         <Button
@@ -3655,12 +3830,9 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
                           size="sm"
                           variant="ghost"
                           className="h-7 text-xs"
-                          onClick={() => {
-                            setPaceMode("balanced");
-                            saveTopicPrefs({ paceMode: "balanced" });
-                          }}
+                          onClick={() => replanDepth("standard")}
                         >
-                          Switch to Balanced
+                          Switch to Standard
                         </Button>
                       </div>
                     </div>
@@ -3828,6 +4000,7 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
         {showChat && (
           <AiChat
             topic={topic}
+            depthMode={depthMode}
             onClose={() => {
               setShowChat(false);
               setChatInitialDraft("");
@@ -3838,6 +4011,18 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
               saveTopicPrefs({ tutorMode: mode });
             }}
             initialDraft={chatInitialDraft}
+          />
+        )}
+        {showScratchSheet && (
+          <CourseScratchSheet
+            topicId={topic.id}
+            topicTitle={topic.title}
+            onClose={() => setShowScratchSheet(false)}
+            onSendToTutor={(draft) => {
+              setShowScratchSheet(false);
+              setChatInitialDraft(`Here are my scratch notes for "${topic.title}":\n\n${draft}\n\nHelp me organize, test, or expand on these ideas.`);
+              setShowChat(true);
+            }}
           />
         )}
       </AnimatePresence>
