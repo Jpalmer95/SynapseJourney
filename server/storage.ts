@@ -621,12 +621,16 @@ export class DatabaseStorage implements IStorage {
 
   /**
    * Roll back a topic that was created for a request that then failed (e.g. BYOC 402).
-   * Only safe for freshly created topics with no lesson units or goals attached.
+   * Only safe for freshly created topics with no lesson units attached.
    */
   async deleteEmptyTopic(id: number): Promise<void> {
-    const units = await db.select({ id: lessonUnits.id }).from(lessonUnits).where(eq(lessonUnits.topicId, id)).limit(1);
-    if (units.length > 0) return;
-    await db.delete(topics).where(eq(topics.id, id));
+    await db.transaction(async (tx) => {
+      const units = await tx.select({ id: lessonUnits.id }).from(lessonUnits).where(eq(lessonUnits.topicId, id)).limit(1);
+      if (units.length > 0) return;
+      const inPathway = await tx.select({ id: pathwayTopics.id }).from(pathwayTopics).where(eq(pathwayTopics.topicId, id)).limit(1);
+      if (inPathway.length > 0) return;
+      await this.deleteTopicCascadeInTx(tx, id);
+    });
   }
 
   async updateTopicEmbedding(id: number, embedding: number[]): Promise<void> {
@@ -1127,57 +1131,154 @@ export class DatabaseStorage implements IStorage {
       .where(eq(lessonUnits.id, unitId));
   }
 
-  async deleteLessonUnitsByTopicId(topicId: number): Promise<void> {
-    // Fetch all unit IDs for this topic so we can delete dependent rows first
-    const units = await db.select({ id: lessonUnits.id }).from(lessonUnits).where(eq(lessonUnits.topicId, topicId));
+  private async deleteLessonUnitsInTx(
+    tx: Pick<typeof db, "select" | "update" | "delete">,
+    topicId: number,
+  ): Promise<void> {
+    // Fetch all unit IDs for this topic so we can clear dependent rows first
+    const units = await tx.select({ id: lessonUnits.id }).from(lessonUnits).where(eq(lessonUnits.topicId, topicId));
     if (units.length === 0) return;
     const unitIds = units.map((u) => u.id);
 
-    // Delete all dependent rows that reference lesson_units.id (FK without cascade)
-    await db.delete(lessonProgress).where(inArray(lessonProgress.unitId, unitIds));
-    await db.delete(ttsAudioCache).where(inArray(ttsAudioCache.unitId, unitIds));
-    await db.delete(ideaContributions).where(inArray(ideaContributions.unitId, unitIds));
+    // Clear all NO ACTION FK rows referencing lesson_units.id
+    await tx.update(flashcards).set({ unitId: null }).where(inArray(flashcards.unitId, unitIds));
+    await tx.delete(lessonProgress).where(inArray(lessonProgress.unitId, unitIds));
+    await tx.delete(ttsAudioCache).where(inArray(ttsAudioCache.unitId, unitIds));
+    await tx.delete(ideaContributions).where(inArray(ideaContributions.unitId, unitIds));
 
-    // Now safe to delete the units themselves
-    await db.delete(lessonUnits).where(eq(lessonUnits.topicId, topicId));
+    // Now safe to delete the units themselves (CASCADE/SET NULL FKs handled by Postgres)
+    await tx.delete(lessonUnits).where(eq(lessonUnits.topicId, topicId));
   }
 
   /**
-   * Remove a course from a user's library WITHOUT deleting the shared topic row.
+   * Delete a topic and every non-cascading FK dependent in child-first order.
+   * Nullable community/history links (chat sessions, custom_topics, open_science_ideas)
+   * are detached via SET NULL rather than destroyed.
+   */
+  private async deleteTopicCascadeInTx(
+    tx: Pick<typeof db, "select" | "update" | "delete">,
+    topicId: number,
+  ): Promise<void> {
+    await this.deleteLessonUnitsInTx(tx, topicId);
+
+    const topicFlashcards = await tx
+      .select({ id: flashcards.id })
+      .from(flashcards)
+      .where(eq(flashcards.topicId, topicId));
+    if (topicFlashcards.length > 0) {
+      await tx
+        .delete(flashcardReviews)
+        .where(inArray(flashcardReviews.flashcardId, topicFlashcards.map((f) => f.id)));
+      await tx.delete(flashcards).where(eq(flashcards.topicId, topicId));
+    }
+
+    const topicCards = await tx
+      .select({ id: knowledgeCards.id })
+      .from(knowledgeCards)
+      .where(eq(knowledgeCards.topicId, topicId));
+    if (topicCards.length > 0) {
+      await tx
+        .delete(savedCards)
+        .where(inArray(savedCards.cardId, topicCards.map((c) => c.id)));
+      await tx.delete(knowledgeCards).where(eq(knowledgeCards.topicId, topicId));
+    }
+
+    // Detach nullable references so user chats, custom topic logs, and open-science hypotheses survive
+    await tx.update(aiChatSessions).set({ topicId: null }).where(eq(aiChatSessions.topicId, topicId));
+    await tx.update(customTopics).set({ generatedTopicId: null }).where(eq(customTopics.generatedTopicId, topicId));
+    await tx.update(openScienceIdeas).set({ topicId: null }).where(eq(openScienceIdeas.topicId, topicId));
+
+    // Remove all remaining NO ACTION children referencing topics.id
+    await tx
+      .delete(topicConnections)
+      .where(or(eq(topicConnections.fromTopicId, topicId), eq(topicConnections.toTopicId, topicId)));
+    await tx.delete(coursePlans).where(eq(coursePlans.topicId, topicId));
+    await tx.delete(coursePosters).where(eq(coursePosters.topicId, topicId));
+    await tx.delete(ideaContributions).where(eq(ideaContributions.topicId, topicId));
+    await tx.delete(keyEarnHistory).where(eq(keyEarnHistory.topicId, topicId));
+    await tx.delete(keyUsageHistory).where(eq(keyUsageHistory.topicId, topicId));
+    await tx.delete(learningGoals).where(eq(learningGoals.topicId, topicId));
+    await tx.delete(learningRoadmaps).where(eq(learningRoadmaps.topicId, topicId));
+    await tx.delete(learningTimeline).where(eq(learningTimeline.topicId, topicId));
+    await tx.delete(topicLearningPrefs).where(eq(topicLearningPrefs.topicId, topicId));
+    await tx.delete(topicMastery).where(eq(topicMastery.topicId, topicId));
+    await tx.delete(userInfographics).where(eq(userInfographics.topicId, topicId));
+    await tx.delete(userProgress).where(eq(userProgress.topicId, topicId));
+
+    await tx.delete(topics).where(eq(topics.id, topicId));
+  }
+
+  async deleteLessonUnitsByTopicId(topicId: number): Promise<void> {
+    await db.transaction(async (tx) => {
+      await this.deleteLessonUnitsInTx(tx, topicId);
+    });
+  }
+
+  /**
+   * Remove a course from a user's library WITHOUT deleting shared/published topics.
    * Cleans every per-user artifact so the course disappears from getMyCourses,
-   * continue-learning, goals, timeline, and mastery. If no other user references
-   * the topic afterwards, the topic + units are deleted too (keeps the catalog clean
-   * for personal goal/custom/Hermes courses).
+   * continue-learning, goals, timeline, and mastery. If the topic is unpublished,
+   * not part of any pathway, and no other user references it afterwards, the topic
+   * and all of its dependent rows are deleted atomically too.
    */
   async removeCourseForUser(userId: string, topicId: number): Promise<{ removedTopic: boolean }> {
-    // Per-user rows tied to this topic
-    await db.delete(learningGoals).where(and(eq(learningGoals.userId, userId), eq(learningGoals.topicId, topicId)));
-    await db.delete(topicLearningPrefs).where(and(eq(topicLearningPrefs.userId, userId), eq(topicLearningPrefs.topicId, topicId)));
-    await db.delete(learningTimeline).where(and(eq(learningTimeline.userId, userId), eq(learningTimeline.topicId, topicId)));
-    await db.delete(userProgress).where(and(eq(userProgress.userId, userId), eq(userProgress.topicId, topicId)));
-    await db.delete(topicMastery).where(and(eq(topicMastery.userId, userId), eq(topicMastery.topicId, topicId)));
+    return db.transaction(async (tx) => {
+      // Per-user rows tied to this topic
+      await tx.delete(learningGoals).where(and(eq(learningGoals.userId, userId), eq(learningGoals.topicId, topicId)));
+      await tx.delete(topicLearningPrefs).where(and(eq(topicLearningPrefs.userId, userId), eq(topicLearningPrefs.topicId, topicId)));
+      await tx.delete(learningTimeline).where(and(eq(learningTimeline.userId, userId), eq(learningTimeline.topicId, topicId)));
+      await tx.delete(userProgress).where(and(eq(userProgress.userId, userId), eq(userProgress.topicId, topicId)));
+      await tx.delete(topicMastery).where(and(eq(topicMastery.userId, userId), eq(topicMastery.topicId, topicId)));
+      await tx.delete(learningRoadmaps).where(and(eq(learningRoadmaps.userId, userId), eq(learningRoadmaps.topicId, topicId)));
+      await tx.delete(coursePosters).where(and(eq(coursePosters.userId, userId), eq(coursePosters.topicId, topicId)));
+      await tx.delete(userInfographics).where(and(eq(userInfographics.userId, userId), eq(userInfographics.topicId, topicId)));
 
-    // Per-user lesson progress for this topic's units
-    const units = await db.select({ id: lessonUnits.id }).from(lessonUnits).where(eq(lessonUnits.topicId, topicId));
-    const unitIds = units.map((u) => u.id);
-    if (unitIds.length > 0) {
-      await db.delete(lessonProgress).where(and(eq(lessonProgress.userId, userId), inArray(lessonProgress.unitId, unitIds)));
-    }
+      // Per-user lesson progress for this topic's units
+      const units = await tx.select({ id: lessonUnits.id }).from(lessonUnits).where(eq(lessonUnits.topicId, topicId));
+      const unitIds = units.map((u) => u.id);
+      if (unitIds.length > 0) {
+        await tx.delete(lessonProgress).where(and(eq(lessonProgress.userId, userId), inArray(lessonProgress.unitId, unitIds)));
+      }
 
-    // Does anyone else still reference this topic?
-    const [otherGoal] = await db.select({ id: learningGoals.id }).from(learningGoals).where(eq(learningGoals.topicId, topicId)).limit(1);
-    const [otherPref] = await db.select({ userId: topicLearningPrefs.userId }).from(topicLearningPrefs).where(eq(topicLearningPrefs.topicId, topicId)).limit(1);
-    const [otherProgress] = await db.select({ id: userProgress.id }).from(userProgress).where(eq(userProgress.topicId, topicId)).limit(1);
-    const [otherTimeline] = await db.select({ id: learningTimeline.id }).from(learningTimeline).where(eq(learningTimeline.topicId, topicId)).limit(1);
-    const stillReferenced = !!(otherGoal || otherPref || otherProgress || otherTimeline);
+      const [topic] = await tx.select({ id: topics.id, published: topics.published }).from(topics).where(eq(topics.id, topicId)).limit(1);
+      if (!topic) return { removedTopic: false };
 
-    if (!stillReferenced) {
-      await db.delete(coursePlans).where(eq(coursePlans.topicId, topicId));
-      await this.deleteLessonUnitsByTopicId(topicId);
-      await db.delete(topics).where(eq(topics.id, topicId));
-      return { removedTopic: true };
-    }
-    return { removedTopic: false };
+      // Never delete published catalog courses or topics belonging to a pathway
+      if (topic.published) return { removedTopic: false };
+      const [inPathway] = await tx.select({ id: pathwayTopics.id }).from(pathwayTopics).where(eq(pathwayTopics.topicId, topicId)).limit(1);
+      if (inPathway) return { removedTopic: false };
+
+      // Does anyone else still reference this topic?
+      const [otherGoal] = await tx.select({ id: learningGoals.id }).from(learningGoals).where(eq(learningGoals.topicId, topicId)).limit(1);
+      const [otherPref] = await tx.select({ userId: topicLearningPrefs.userId }).from(topicLearningPrefs).where(eq(topicLearningPrefs.topicId, topicId)).limit(1);
+      const [otherProgress] = await tx.select({ id: userProgress.id }).from(userProgress).where(eq(userProgress.topicId, topicId)).limit(1);
+      const [otherTimeline] = await tx.select({ id: learningTimeline.id }).from(learningTimeline).where(eq(learningTimeline.topicId, topicId)).limit(1);
+      const [otherMastery] = await tx.select({ id: topicMastery.id }).from(topicMastery).where(eq(topicMastery.topicId, topicId)).limit(1);
+      const [otherRoadmap] = await tx.select({ id: learningRoadmaps.id }).from(learningRoadmaps).where(eq(learningRoadmaps.topicId, topicId)).limit(1);
+      const [otherPoster] = await tx.select({ id: coursePosters.id }).from(coursePosters).where(eq(coursePosters.topicId, topicId)).limit(1);
+      const [otherInfographic] = await tx.select({ id: userInfographics.id }).from(userInfographics).where(eq(userInfographics.topicId, topicId)).limit(1);
+      const [otherUnitProgress] = unitIds.length > 0
+        ? await tx.select({ id: lessonProgress.id }).from(lessonProgress).where(inArray(lessonProgress.unitId, unitIds)).limit(1)
+        : [undefined];
+
+      const stillReferenced = !!(
+        otherGoal ||
+        otherPref ||
+        otherProgress ||
+        otherTimeline ||
+        otherMastery ||
+        otherRoadmap ||
+        otherPoster ||
+        otherInfographic ||
+        otherUnitProgress
+      );
+
+      if (!stillReferenced) {
+        await this.deleteTopicCascadeInTx(tx, topicId);
+        return { removedTopic: true };
+      }
+      return { removedTopic: false };
+    });
   }
 
   // Lesson Progress
