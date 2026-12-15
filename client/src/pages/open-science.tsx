@@ -439,7 +439,7 @@ export function OpenSciencePage() {
 
   return (
     <AppLayout mobileTitle="Open Science & SOTA">
-      <div className="max-w-6xl mx-auto p-4 md:p-8 space-y-6">
+      <div className="max-w-6xl mx-auto w-full min-w-0 p-4 md:p-8 space-y-6">
         {/* Header */}
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-border/60 pb-6">
           <div>
@@ -753,13 +753,13 @@ export function OpenSciencePage() {
 
           {section === "hypotheses" && (
           <div className="space-y-4">
-            <div className="flex items-center gap-2 max-w-md">
-              <Search className="h-4 w-4 text-muted-foreground" />
+            <div className="flex items-center gap-2 w-full min-w-0 max-w-md">
+              <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
               <Input
                 placeholder="Search hypotheses, mechanisms, or authors..."
                 value={ideaSearch}
                 onChange={(e) => setIdeaSearch(e.target.value)}
-                className="h-9"
+                className="h-9 min-w-0"
               />
             </div>
 
@@ -783,30 +783,30 @@ export function OpenSciencePage() {
                 {filteredIdeas.map((idea) => {
                   const review = idea.aiReviewJson as any;
                   return (
-                    <Card key={idea.id} className="bg-card/50 border-border/60">
+                    <Card key={idea.id} className="bg-card/50 border-border/60 min-w-0 overflow-hidden">
                       <CardHeader className="pb-3">
                         <div className="flex justify-between items-start gap-4 flex-wrap">
-                          <div>
+                          <div className="min-w-0">
                             <div className="flex items-center gap-2 flex-wrap mb-1.5">
                               <Badge variant="outline" className="text-xs uppercase">
                                 {idea.status || "proposed"}
                               </Badge>
                               {idea.bottleneck && (
-                                <Badge variant="secondary" className="text-xs">
+                                <Badge variant="secondary" className="max-w-full whitespace-normal text-left text-xs">
                                   Targets: {idea.bottleneck.title.slice(0, 48)}
                                 </Badge>
                               )}
                               {idea.topic && (
-                                <Link href={`/rabbit-hole?topic=${idea.topic.id}`}>
-                                  <Badge variant="outline" className="text-xs cursor-pointer hover:bg-primary/10">
-                                    <LinkIcon className="h-3 w-3 mr-1" />
+                                <Link href={`/rabbit-hole?topic=${idea.topic.id}`} className="max-w-full min-w-0">
+                                  <Badge variant="outline" className="max-w-full whitespace-normal text-left text-xs cursor-pointer hover:bg-primary/10">
+                                    <LinkIcon className="h-3 w-3 mr-1 shrink-0" />
                                     {idea.topic.title}
                                   </Badge>
                                 </Link>
                               )}
                             </div>
-                            <CardTitle className="text-xl leading-tight">{idea.title}</CardTitle>
-                            <div className="flex items-center gap-3 text-xs text-muted-foreground mt-1">
+                            <CardTitle className="text-xl leading-tight break-words">{idea.title}</CardTitle>
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground mt-1">
                               <span className="flex items-center gap-1 text-primary font-medium">
                                 <User className="h-3.5 w-3.5" />
                                 {idea.authorName}
@@ -834,24 +834,24 @@ export function OpenSciencePage() {
                       </CardHeader>
 
                       <CardContent className="space-y-3 text-sm">
-                        <p className="text-foreground/90 whitespace-pre-wrap">{idea.content}</p>
+                        <p className="text-foreground/90 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{idea.content}</p>
 
                         {(idea.hypothesis || idea.methodology || idea.falsifiability) && (
-                          <div className="grid gap-2 sm:grid-cols-3 pt-2">
+                          <div className="grid min-w-0 gap-2 sm:grid-cols-3 pt-2">
                             {idea.hypothesis && (
-                              <div className="p-2.5 rounded-md bg-primary/5 border border-primary/20 text-xs">
+                              <div className="min-w-0 p-2.5 rounded-md bg-primary/5 border border-primary/20 text-xs break-words [overflow-wrap:anywhere]">
                                 <p className="font-semibold text-primary mb-1">Testable Prediction</p>
                                 <p className="text-muted-foreground">{idea.hypothesis}</p>
                               </div>
                             )}
                             {idea.methodology && (
-                              <div className="p-2.5 rounded-md bg-cyan-500/5 border border-cyan-500/20 text-xs">
+                              <div className="min-w-0 p-2.5 rounded-md bg-cyan-500/5 border border-cyan-500/20 text-xs break-words [overflow-wrap:anywhere]">
                                 <p className="font-semibold text-cyan-400 mb-1">Methodology / Experiment</p>
                                 <p className="text-muted-foreground">{idea.methodology}</p>
                               </div>
                             )}
                             {idea.falsifiability && (
-                              <div className="p-2.5 rounded-md bg-amber-500/5 border border-amber-500/20 text-xs">
+                              <div className="min-w-0 p-2.5 rounded-md bg-amber-500/5 border border-amber-500/20 text-xs break-words [overflow-wrap:anywhere]">
                                 <p className="font-semibold text-amber-400 mb-1">Falsification Criteria</p>
                                 <p className="text-muted-foreground">{idea.falsifiability}</p>
                               </div>
@@ -860,8 +860,8 @@ export function OpenSciencePage() {
                         )}
 
                         {review && (
-                          <div className="mt-3 p-3.5 rounded-lg bg-emerald-500/5 border border-emerald-500/25 space-y-2 text-xs">
-                            <div className="flex items-center justify-between">
+                          <div className="mt-3 p-3.5 rounded-lg bg-emerald-500/5 border border-emerald-500/25 space-y-2 text-xs break-words [overflow-wrap:anywhere]">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
                               <span className="font-semibold text-emerald-400 flex items-center gap-1.5">
                                 <CheckCircle2 className="h-4 w-4" />
                                 First-Principles AI Peer Review
@@ -964,14 +964,14 @@ export function OpenSciencePage() {
 
           {section === "oer" && (
           <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2 flex-1">
-                <div className="relative flex-1 max-w-sm">
+            <div className="flex flex-wrap items-center justify-between gap-3 min-w-0">
+              <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0 w-full">
+                <div className="relative w-full min-w-0 sm:max-w-sm sm:flex-1">
                   <Input
                     placeholder="Search MIT OCW, arXiv, OpenStax, textbooks, lectures..."
                     value={resourceSearch}
                     onChange={(e) => setResourceSearch(e.target.value)}
-                    className="h-9"
+                    className="h-9 w-full min-w-0"
                   />
                 </div>
                 {["all", "course", "paper", "textbook", "video"].map((t) => (
@@ -1055,32 +1055,32 @@ export function OpenSciencePage() {
             ) : (
               <div className="grid gap-3 md:grid-cols-2">
                 {filteredResources.map((r) => (
-                  <Card key={r.id} className="hover:border-emerald-500/40 transition-colors">
-                    <CardContent className="p-4 flex items-start justify-between gap-3">
+                  <Card key={r.id} className="min-w-0 overflow-hidden hover:border-emerald-500/40 transition-colors">
+                    <CardContent className="p-4 flex items-start justify-between gap-3 min-w-0">
                       <div className="space-y-1 min-w-0 flex-1">
-                        <div className="flex items-center gap-2 flex-wrap">
+                        <div className="flex items-center gap-2 flex-wrap min-w-0">
                           <Badge variant="outline" className="text-[10px] uppercase">
                             {r.resourceType}
                           </Badge>
                           {r.providerName && (
-                            <Badge variant="secondary" className="text-[10px]">
+                            <Badge variant="secondary" className="max-w-full whitespace-normal text-left text-[10px]">
                               {r.providerName}
                             </Badge>
                           )}
                           {r.topicTitle && (
-                            <span className="text-[11px] text-muted-foreground truncate">• {r.topicTitle}</span>
+                            <span className="min-w-0 basis-full text-[11px] text-muted-foreground break-words">• {r.topicTitle}</span>
                           )}
                         </div>
                         <a
                           href={r.url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="font-semibold text-sm hover:text-emerald-400 transition-colors flex items-center gap-1.5"
+                          className="font-semibold text-sm hover:text-emerald-400 transition-colors flex items-center gap-1.5 min-w-0"
                         >
-                          <span className="truncate">{r.title}</span>
+                          <span className="min-w-0 break-words">{r.title}</span>
                           <ExternalLink className="h-3.5 w-3.5 shrink-0" />
                         </a>
-                        <p className="text-xs text-muted-foreground line-clamp-2">{r.description}</p>
+                        <p className="text-xs text-muted-foreground line-clamp-2 break-words">{r.description}</p>
                       </div>
                     </CardContent>
                   </Card>

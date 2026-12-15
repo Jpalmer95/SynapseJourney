@@ -38,7 +38,7 @@ export function AppLayout({ children, showMobileHeader = true, mobileTitle = "Sy
           <UserProfileMenu />
         </div>
 
-        <main className="flex-1 flex flex-col pb-20 md:pb-0">
+        <main className="flex-1 flex flex-col min-w-0 overflow-x-clip pb-20 md:pb-0">
           {children}
         </main>
 
