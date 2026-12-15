@@ -9,7 +9,7 @@ import { isAdminEmail } from "../auth/localAuth";
 import { storage } from "../storage";
 import { isAuthenticated, optionalAuth } from "../replit_integrations/auth";
 import { generateLessonOutline } from "./ai";
-import { providerConfigFromProfile, validateByokCredentials } from "../ai-providers";
+import { providerConfigFromProfile, hasByokOrCredits } from "../ai-providers";
 import { indexTopicToFlywheel, indexUnitToFlywheel } from "../embeddings";
 import { hasUsableCreditBalance } from "../credits-router";
 import { db } from "../db";
@@ -298,12 +298,11 @@ export function registerLearnRoutes(app: Express) {
 
       // Fail BEFORE writing anything: a 402 after createTopic used to leave an orphan topic
       // in the shared catalog (visible to every user) with zero units.
-      const hasCredits = await hasUsableCreditBalance(userId);
-      if (!validateByokCredentials(userConfig).valid && !hasCredits) {
+      if (!(await hasByokOrCredits(userConfig))) {
         return res.status(402).json({
           error: "BYOC_REQUIRED",
           message:
-            "Platform free AI is disabled. Add API keys or connect a subscription in Settings, top up optional Prepaid Credits, or author this goal with Hermes Agent via Personal Access Token.",
+            "Platform free AI is disabled. Top up optional Prepaid Credits, connect a subscription, or add API keys in Settings — or author this goal with Hermes Agent via Personal Access Token.",
         });
       }
 
@@ -1058,11 +1057,11 @@ export function registerLearnRoutes(app: Express) {
       const userConfig = providerConfigFromProfile(profile);
 
       // Fail before writing anything (see /api/learn/goal): no orphan topics on 402.
-      if (!validateByokCredentials(userConfig).valid) {
+      if (!(await hasByokOrCredits(userConfig))) {
         return res.status(402).json({
           error: "BYOC_REQUIRED",
           message:
-            "Platform free AI is disabled. Add API keys in Settings, or author this course with Hermes Agent and upload via Personal Access Token.",
+            "Platform free AI is disabled. Top up optional Prepaid Credits, connect a subscription, or add API keys in Settings — or author this course with Hermes Agent and upload via Personal Access Token.",
         });
       }
 
@@ -1558,10 +1557,10 @@ Respond with ONLY a JSON array of 10 objects:
         tags: string[];
       }[] = [];
 
-      // Try BYOC extraction when user has configured keys; fall back to deterministic distillation
+      // Try BYOC or Prepaid Credits extraction when configured; fall back to deterministic distillation
       const profile = await storage.getUserProfile(userId);
       const userConfig = providerConfigFromProfile(profile);
-      if (validateByokCredentials(userConfig).valid && history.length > 0) {
+      if ((await hasByokOrCredits(userConfig)) && history.length > 0) {
         try {
           const { generateByokOrPool } = await import("../ai-providers");
           const transcript = history
@@ -1591,6 +1590,8 @@ Respond with ONLY a JSON array of 1-4 objects:
             responseFormat: "json",
             temperature: 0.4,
             maxTokens: 1024,
+            creditMode: "quiz_distill",
+            creditDescription: "3D Map chat distillation",
           });
           const raw = aiRes.content || "[]";
           const fenceMatch = raw.match(/```(?:json)?\s*([\s\S]*?)```/);
@@ -1729,11 +1730,11 @@ Respond with ONLY a JSON array of 1-4 objects:
 
       const profile = await storage.getUserProfile(userId);
       const userConfig = providerConfigFromProfile(profile);
-      if (!validateByokCredentials(userConfig).valid) {
+      if (!(await hasByokOrCredits(userConfig))) {
         return res.status(402).json({
           error: "BYOC_REQUIRED",
           message:
-            "Add your own AI key in Settings to generate dynamic Breadth/Depth branches in the browser, or ask Hermes Agent to append units via topicId=" +
+            "Top up Prepaid Credits or connect your own AI provider in Settings to generate dynamic Breadth/Depth branches in the browser, or ask Hermes Agent to append units via topicId=" +
             topicId,
           hermesCommand: `Extend Synapse topicId=${topicId} ("${topic.title}") with a ${direction} branch${anchorUnit ? ` on "${anchorUnit.title}"` : ""}${effectiveFocus ? ` focused on "${effectiveFocus}"` : ""}.`,
         });

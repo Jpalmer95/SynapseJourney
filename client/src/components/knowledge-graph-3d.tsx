@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
-import { RotateCcw, Info, Search, X, Focus, Expand, Flame } from "lucide-react";
+import { RotateCcw, Info, Search, X, Focus, Expand, Flame, Maximize2, ChevronDown, ChevronUp, GitBranch, Compass } from "lucide-react";
 import { Link } from "wouter";
 import ForceGraph3D from "react-force-graph-3d";
 import * as THREE from "three";
@@ -68,6 +68,22 @@ interface AxisInfo {
   poleLabel?: string;
 }
 
+function describeNodeAxisPosition(
+  node: Pick<GraphNode, "x" | "y" | "z">,
+  axes?: { x: string; y: string; z: string },
+): string {
+  const pickTerm = (val: number, label: string) => {
+    const parts = label.split(/↔|<->/).map((s) => s.trim());
+    if (parts.length < 2) return label;
+    // Matches the 3D pole markers: positive end = left term, negative end = right term
+    return val >= 0 ? parts[0] : parts[1];
+  };
+  const xLabel = axes?.x || AXIS_META.x.label;
+  const yLabel = axes?.y || AXIS_META.y.label;
+  const zLabel = axes?.z || AXIS_META.z.label;
+  return [pickTerm(node.x, xLabel), pickTerm(node.y, yLabel), pickTerm(node.z, zLabel)].join(" · ");
+}
+
 export function KnowledgeGraph3D() {
   const containerRef = useRef<HTMLDivElement>(null);
   const graphRef = useRef<any>();
@@ -79,11 +95,13 @@ export function KnowledgeGraph3D() {
   const [centeredNode, setCenteredNode] = useState<GraphNode | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [showSearch, setShowSearch] = useState(false);
+  const [showAxesPanel, setShowAxesPanel] = useState(true);
   const [timeRange, setTimeRange] = useState([365]);
   const [viewFilter, setViewFilter] = useState<"all" | "my_web" | "mastered">("all");
   const [showSynthesis, setShowSynthesis] = useState(false);
   const [synthesisTopicsStr, setSynthesisTopicsStr] = useState("");
   const [selectedAxis, setSelectedAxis] = useState<AxisInfo | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   // Narrow-viewport fallback: react-force-graph-3d is WebGL + pointer-event
   // driven and is unusable on touch. Below 768px we render a touch-friendly
@@ -147,6 +165,36 @@ export function KnowledgeGraph3D() {
   const allNodes = graphData?.nodes || sampleNodes;
   const allEdges = graphData?.edges || sampleEdges;
   const stats = graphData?.stats || { total: 10, mastered: 2, learning: 4 };
+
+  const filterCounts = useMemo(() => {
+    let myWeb = 0;
+    let mastered = 0;
+    for (const n of allNodes) {
+      if (n.status !== "unexplored" || n.mastery > 0) myWeb++;
+      if (n.status === "mastered" || n.mastery >= 80) mastered++;
+    }
+    return { all: allNodes.length, my_web: myWeb, mastered };
+  }, [allNodes]);
+
+  const selectedNeighbors = useMemo(() => {
+    if (!selectedNode) return [];
+    const nodeById = new Map(allNodes.map((n) => [n.id, n]));
+    const neighbors: { node: GraphNode; strength: number }[] = [];
+    const seen = new Set<number>([selectedNode.id]);
+    for (const e of allEdges) {
+      let otherId: number | null = null;
+      if (e.from === selectedNode.id) otherId = e.to;
+      else if (e.to === selectedNode.id) otherId = e.from;
+      if (otherId != null && !seen.has(otherId)) {
+        const other = nodeById.get(otherId);
+        if (other) {
+          seen.add(otherId);
+          neighbors.push({ node: other, strength: e.strength || 1 });
+        }
+      }
+    }
+    return neighbors.sort((a, b) => b.strength - a.strength).slice(0, 6);
+  }, [selectedNode, allNodes, allEdges]);
 
   const { forceNodes, forceEdges } = useMemo(() => {
     let filteredNodes = allNodes;
@@ -415,32 +463,76 @@ export function KnowledgeGraph3D() {
 
   const handleNodeClick = useCallback((node: any) => {
     if (!node) return;
+    setSelectedAxis(null);
     setCenteredNode(node as GraphNode);
     setSelectedNode(node as GraphNode);
     setSearchQuery("");
     setShowSearch(false);
-    
-    // Animate camera to node
+
+    // Animate camera to node (guarded against origin (0,0,0) divide-by-zero / NaN)
+    const nx = Number(node.x) || 0;
+    const ny = Number(node.y) || 0;
+    const nz = Number(node.z) || 0;
     const distance = 100;
-    const distRatio = 1 + distance/Math.hypot(node.x, node.y, node.z);
-    
+    const hyp = Math.hypot(nx, ny, nz);
+    const camPos =
+      hyp > 1e-3
+        ? {
+            x: nx * (1 + distance / hyp),
+            y: ny * (1 + distance / hyp),
+            z: nz * (1 + distance / hyp),
+          }
+        : { x: nx, y: ny, z: nz + distance };
+
     if (graphRef.current) {
-       graphRef.current.cameraPosition(
-        { x: node.x * distRatio, y: node.y * distRatio, z: node.z * distRatio }, 
-        node, 
-        2000
-      );
+      graphRef.current.cameraPosition(camPos, { x: nx, y: ny, z: nz }, 1400);
     }
   }, []);
 
-  const handleReset = () => {
+  const handleReset = useCallback(() => {
     setCenteredNode(null);
     setSelectedNode(null);
+    setSelectedAxis(null);
     setSearchQuery("");
     if (graphRef.current) {
-      graphRef.current.cameraPosition({ x: 0, y: 0, z: 300 }, { x: 0, y: 0, z: 0 }, 2000);
+      graphRef.current.cameraPosition({ x: 0, y: 0, z: 300 }, { x: 0, y: 0, z: 0 }, 1400);
     }
-  };
+  }, []);
+
+  const handleZoomToFit = useCallback(() => {
+    if (graphRef.current && typeof graphRef.current.zoomToFit === "function") {
+      graphRef.current.zoomToFit(700, 48);
+    } else {
+      handleReset();
+    }
+  }, [handleReset]);
+
+  // Keyboard shortcuts: "/" opens topic search, "Escape" clears focus/selection
+  useEffect(() => {
+    if (isMobile) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inEditable =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable);
+      if (e.key === "/" && !inEditable) {
+        e.preventDefault();
+        setShowSearch(true);
+        window.setTimeout(() => searchInputRef.current?.focus(), 40);
+      } else if (e.key === "Escape") {
+        if (showSearch) {
+          setShowSearch(false);
+          setSearchQuery("");
+        } else if (selectedNode || centeredNode || selectedAxis) {
+          handleReset();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isMobile, showSearch, selectedNode, centeredNode, selectedAxis, handleReset]);
 
   const handleSynthesisQuest = () => {
     const mastered = allNodes.filter(n => n.status === "mastered");
@@ -459,19 +551,34 @@ export function KnowledgeGraph3D() {
     <div className="h-screen w-full relative bg-[#0f172a] overflow-hidden">
       <div className="absolute inset-0 bg-gradient-to-b from-primary/5 via-transparent to-transparent pointer-events-none" />
       
-      <div className="absolute top-4 left-4 md:left-20 z-10 flex flex-col gap-2 md:gap-4 max-w-[200px] md:max-w-xs">
-        <Card className="p-3 md:p-4 bg-background/80 backdrop-blur-lg border-border">
-          <div className="flex items-center justify-between mb-2 md:mb-3 gap-2">
-            <h2 className="text-sm md:text-lg font-semibold text-white">Knowledge Map</h2>
-            <Button 
-              variant="ghost" 
-              size="icon" 
-              onClick={() => setShowSearch(!showSearch)}
-            >
-              <Search className="h-4 w-4" />
-            </Button>
+      <div className="absolute top-4 left-4 md:left-20 z-10 flex flex-col gap-2 md:gap-3 max-w-[230px] md:max-w-xs">
+        <Card className="p-3 md:p-3.5 bg-background/85 backdrop-blur-lg border-border">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm md:text-base font-semibold text-white leading-tight">Knowledge Map</h2>
+              <p className="text-[11px] text-muted-foreground">
+                Showing {forceNodes.length} of {allNodes.length} topics
+              </p>
+            </div>
+            <div className="flex items-center gap-1">
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8"
+                title="Search topics (press /)"
+                onClick={() => {
+                  setShowSearch((prev) => {
+                    const next = !prev;
+                    if (next) window.setTimeout(() => searchInputRef.current?.focus(), 40);
+                    return next;
+                  });
+                }}
+              >
+                <Search className="h-4 w-4" />
+              </Button>
+            </div>
           </div>
-          
+
           <AnimatePresence>
             {showSearch && (
               <motion.div
@@ -480,13 +587,14 @@ export function KnowledgeGraph3D() {
                 exit={{ height: 0, opacity: 0 }}
                 className="overflow-hidden"
               >
-                <div className="relative mb-3">
+                <div className="relative mt-2.5 mb-2">
                   <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                   <Input
-                    placeholder="Search topics..."
+                    ref={searchInputRef}
+                    placeholder="Search topics… (Esc to close)"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    className="pl-9 pr-8"
+                    className="pl-9 pr-8 h-9 text-xs"
                   />
                   {searchQuery && (
                     <button
@@ -497,22 +605,22 @@ export function KnowledgeGraph3D() {
                     </button>
                   )}
                 </div>
-                
+
                 {searchResults.length > 0 && (
                   <div className="space-y-1 max-h-48 overflow-y-auto">
                     {searchResults.map(node => (
                       <button
                         key={node.id}
                         onClick={() => handleNodeClick(node)}
-                        className="w-full text-left px-3 py-2 rounded-md hover:bg-muted/50 flex items-center gap-2"
+                        className="w-full text-left px-2.5 py-1.5 rounded-md hover:bg-muted/50 flex items-center gap-2"
                       >
-                        <div 
-                          className="w-3 h-3 rounded-full" 
+                        <div
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
                           style={{ backgroundColor: getNodeColor(node.status) }}
                         />
                         <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-white truncate">{node.title}</p>
-                          <p className="text-xs text-muted-foreground">{node.category}</p>
+                          <p className="text-xs font-medium text-white truncate">{node.title}</p>
+                          <p className="text-[10px] text-muted-foreground truncate">{node.category}</p>
                         </div>
                       </button>
                     ))}
@@ -523,48 +631,83 @@ export function KnowledgeGraph3D() {
           </AnimatePresence>
         </Card>
 
-        {graphData?.axes && (
-          <Card className="p-3 bg-background/80 backdrop-blur-lg">
-            <h3 className="text-xs font-semibold text-muted-foreground mb-1.5 uppercase tracking-wide">
-              Knowledge axes
-            </h3>
-            <div className="space-y-1 text-[11px] leading-tight">
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <p className="cursor-help"><span className="text-primary font-medium">X:</span> {graphData.axes.x}</p>
-                </TooltipTrigger>
-                <TooltipContent side="right" className="max-w-[240px]">
-                  How you engage the topic: hands-on building and application
-                  vs. understanding underlying principles and theory.
-                </TooltipContent>
-              </Tooltip>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <p className="cursor-help"><span className="text-emerald-400 font-medium">Y:</span> {graphData.axes.y}</p>
-                </TooltipTrigger>
-                <TooltipContent side="right" className="max-w-[240px]">
-                  What the topic is about: the natural/physical world vs.
-                  human-made and synthetic systems (software, tools, language).
-                </TooltipContent>
-              </Tooltip>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <p className="cursor-help"><span className="text-amber-400 font-medium">Z:</span> {graphData.axes.z}</p>
-                </TooltipTrigger>
-                <TooltipContent side="right" className="max-w-[240px]">
-                  The scale of the topic: subatomic and microscopic vs.
-                  planetary, cosmic, and systemic.
-                </TooltipContent>
-              </Tooltip>
+        {/* Collapsible Knowledge Axes & Status Legend */}
+        <Card className="p-3 bg-background/85 backdrop-blur-lg">
+          <button
+            type="button"
+            onClick={() => setShowAxesPanel((v) => !v)}
+            className="w-full flex items-center justify-between gap-2 text-left"
+          >
+            <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wide flex items-center gap-1.5">
+              <Info className="h-3.5 w-3.5 text-primary" />
+              Axes &amp; Legend
+            </span>
+            {showAxesPanel ? (
+              <ChevronUp className="h-3.5 w-3.5 text-muted-foreground" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
+            )}
+          </button>
+
+          {showAxesPanel && (
+            <div className="mt-2 space-y-2.5">
+              {/* Status color legend */}
+              <div className="grid grid-cols-2 gap-1.5 text-[11px] pb-2 border-b border-border/60">
+                <span className="flex items-center gap-1.5 text-muted-foreground">
+                  <span className="w-2.5 h-2.5 rounded-full bg-[#fbbf24] shrink-0" />
+                  Mastered
+                </span>
+                <span className="flex items-center gap-1.5 text-muted-foreground">
+                  <span className="w-2.5 h-2.5 rounded-full bg-[#3b82f6] shrink-0" />
+                  Learning
+                </span>
+                <span className="flex items-center gap-1.5 text-muted-foreground">
+                  <span className="w-2.5 h-2.5 rounded-full bg-[#f59e0b] shrink-0" />
+                  Discovered
+                </span>
+                <span className="flex items-center gap-1.5 text-muted-foreground">
+                  <span className="w-2.5 h-2.5 rounded-full bg-[#334155] border border-slate-500 shrink-0" />
+                  Unexplored
+                </span>
+              </div>
+
+              {graphData?.axes && (
+                <div className="space-y-1 text-[11px] leading-tight">
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <p className="cursor-help"><span className="text-cyan-400 font-medium">X:</span> {graphData.axes.x}</p>
+                    </TooltipTrigger>
+                    <TooltipContent side="right" className="max-w-[240px]">
+                      How you engage the topic: hands-on building and application
+                      vs. understanding underlying principles and theory.
+                    </TooltipContent>
+                  </Tooltip>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <p className="cursor-help"><span className="text-emerald-400 font-medium">Y:</span> {graphData.axes.y}</p>
+                    </TooltipTrigger>
+                    <TooltipContent side="right" className="max-w-[240px]">
+                      What the topic is about: the natural/physical world vs.
+                      human-made and synthetic systems (software, tools, language).
+                    </TooltipContent>
+                  </Tooltip>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <p className="cursor-help"><span className="text-amber-400 font-medium">Z:</span> {graphData.axes.z}</p>
+                    </TooltipTrigger>
+                    <TooltipContent side="right" className="max-w-[240px]">
+                      The scale of the topic: subatomic and microscopic vs.
+                      planetary, cosmic, and systemic.
+                    </TooltipContent>
+                  </Tooltip>
+                  <p className="text-[10px] text-muted-foreground/75 pt-1 leading-snug">
+                    Click any axis marker for details · Press <kbd className="px-1 py-0.5 rounded bg-muted text-[9px]">/</kbd> to search, <kbd className="px-1 py-0.5 rounded bg-muted text-[9px]">Esc</kbd> to reset.
+                  </p>
+                </div>
+              )}
             </div>
-            <p className="text-[10px] text-muted-foreground/70 mt-2">
-              The three colored axis lines cross at the map's center — each node sits where its topic lands on all three axes. Hover an axis for its meaning.
-            </p>
-            <p className="text-[10px] text-muted-foreground/70 mt-1.5 leading-tight">
-              Marker size marks the direction: the <span className="font-semibold">smaller</span> shape is the first term (e.g. Applied), the <span className="font-semibold">larger</span> shape is the second term (e.g. Theoretical).
-            </p>
-          </Card>
-        )}
+          )}
+        </Card>
 
         {stats.mastered >= 2 && (
           <motion.div initial={{opacity: 0, scale: 0.9}} animate={{opacity: 1, scale: 1}}>
@@ -591,8 +734,81 @@ export function KnowledgeGraph3D() {
         )}
       </div>
 
+      {/* Live Hover Preview Pill */}
+      <AnimatePresence>
+        {hoveredNode && hoveredNode.id !== selectedNode?.id && (
+          <motion.div
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 z-20"
+          >
+            <div className="px-3.5 py-1.5 rounded-full bg-background/90 backdrop-blur-lg border border-border shadow-lg flex items-center gap-2 text-xs">
+              <span
+                className="w-2.5 h-2.5 rounded-full shrink-0"
+                style={{ backgroundColor: getNodeColor(hoveredNode.status) }}
+              />
+              <span className="font-semibold text-white max-w-[220px] truncate">{hoveredNode.title}</span>
+              {hoveredNode.category && (
+                <span className="text-muted-foreground hidden sm:inline">· {hoveredNode.category}</span>
+              )}
+              {hoveredNode.mastery > 0 && (
+                <Badge variant="secondary" className="text-[10px] py-0 px-1.5">
+                  {hoveredNode.mastery}%
+                </Badge>
+              )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Empty Filter State Banner */}
+      {forceNodes.length === 0 && (
+        <div className="pointer-events-auto absolute inset-0 flex items-center justify-center z-10 px-4">
+          <Card className="p-5 max-w-sm text-center bg-background/90 backdrop-blur-lg border-border space-y-3">
+            <Compass className="h-7 w-7 text-primary mx-auto" />
+            <div className="space-y-1">
+              <h3 className="text-sm font-semibold text-white">No topics in this view yet</h3>
+              <p className="text-xs text-muted-foreground">
+                {viewFilter === "mastered"
+                  ? "Complete lessons and quizzes (80%+ mastery) to light up mastered gold stars here."
+                  : viewFilter === "my_web"
+                    ? "Start any course or log an agentic session to build your personal constellation."
+                    : "Try clearing your search or expanding the time horizon."}
+              </p>
+            </div>
+            <Button
+              size="sm"
+              onClick={() => {
+                setViewFilter("all");
+                setSearchQuery("");
+                setTimeRange([365]);
+                setCenteredNode(null);
+              }}
+            >
+              Show Global Atlas ({allNodes.length})
+            </Button>
+          </Card>
+        </div>
+      )}
+
       <div className="absolute top-4 right-4 z-10 flex flex-col gap-2">
-        <Button variant="outline" size="icon" onClick={handleReset} className="bg-background/80 backdrop-blur">
+        <Button
+          variant="outline"
+          size="icon"
+          onClick={handleZoomToFit}
+          title="Fit constellation in view"
+          className="bg-background/80 backdrop-blur"
+        >
+          <Maximize2 className="h-4 w-4" />
+        </Button>
+        <Button
+          variant="outline"
+          size="icon"
+          onClick={handleReset}
+          title="Reset camera & focus (Esc)"
+          className="bg-background/80 backdrop-blur"
+        >
           <RotateCcw className="h-4 w-4" />
         </Button>
       </div>
@@ -605,10 +821,16 @@ export function KnowledgeGraph3D() {
                 key={mode}
                 size="sm"
                 variant={viewFilter === mode ? "default" : "outline"}
-                className="h-7 text-xs flex-1"
-                onClick={() => setViewFilter(mode)}
+                className="h-7 text-xs flex-1 gap-1"
+                onClick={() => {
+                  setViewFilter(mode);
+                  setCenteredNode(null);
+                }}
               >
-                {mode === "all" ? "Global Atlas" : mode === "my_web" ? "My Web" : "Mastered"}
+                <span>
+                  {mode === "all" ? "Global Atlas" : mode === "my_web" ? "My Web" : "Mastered"}
+                </span>
+                <span className="opacity-70 text-[10px]">({filterCounts[mode]})</span>
               </Button>
             ))}
           </div>
@@ -634,17 +856,32 @@ export function KnowledgeGraph3D() {
           nodeThreeObject={(node: any) => {
             const size = getNodeSize(node.mastery, node.status);
             const color = getNodeColor(node.status);
-            
-            // WebGL Neon Sphere for nodes
+            const isSelected = selectedNode?.id === node.id;
+
             const material = new THREE.MeshPhongMaterial({
               color: color,
               emissive: color,
-              emissiveIntensity: node.status === 'learning' || node.status === 'mastered' ? 0.8 : 0.2,
+              emissiveIntensity: isSelected ? 1.15 : node.status === 'learning' || node.status === 'mastered' ? 0.8 : 0.2,
               transparent: true,
-              opacity: node.status === 'unexplored' ? 0.5 : 0.9,
+              opacity: isSelected ? 1 : node.status === 'unexplored' ? 0.5 : 0.9,
             });
-            const geometry = new THREE.SphereGeometry(size, 32, 32);
-            return new THREE.Mesh(geometry, material);
+            const geometry = new THREE.SphereGeometry(size, 24, 24);
+            const sphere = new THREE.Mesh(geometry, material);
+
+            if (isSelected) {
+              const group = new THREE.Group();
+              group.add(sphere);
+              const haloGeo = new THREE.SphereGeometry(size * 1.45, 20, 20);
+              const haloMat = new THREE.MeshBasicMaterial({
+                color: 0x38bdf8,
+                transparent: true,
+                opacity: 0.25,
+                wireframe: true,
+              });
+              group.add(new THREE.Mesh(haloGeo, haloMat));
+              return group;
+            }
+            return sphere;
           }}
           linkColor={() => "rgba(59, 130, 246, 0.4)"} // Faint Neon Blue links
           linkWidth={(link: any) => 1 + (link.strength || 1) * 0.2}
@@ -652,6 +889,7 @@ export function KnowledgeGraph3D() {
           linkDirectionalParticleWidth={2}
           backgroundColor="#0f172a"
           onNodeClick={handleNodeClick}
+          onNodeHover={(node: any) => setHoveredNode((node as GraphNode) || null)}
         />
       </div>
 
@@ -662,36 +900,39 @@ export function KnowledgeGraph3D() {
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: 20 }}
         >
-          <Card className="p-4 w-full md:w-72 max-w-sm mx-auto md:mx-0 bg-background/95 backdrop-blur-lg">
-            <div className="flex items-start justify-between mb-2 gap-2">
+          <Card className="p-4 w-full md:w-80 max-w-sm mx-auto md:mx-0 bg-background/95 backdrop-blur-lg space-y-3">
+            <div className="flex items-start justify-between gap-2">
               <div className="flex-1 min-w-0">
-                <h3 className="font-semibold text-white truncate">{selectedNode.title}</h3>
-                <div className="flex items-center gap-2 mt-1 flex-wrap">
-                  <Badge variant="secondary">{selectedNode.category}</Badge>
-                  <Badge 
+                <h3 className="font-semibold text-white leading-snug">{selectedNode.title}</h3>
+                <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+                  {selectedNode.category && <Badge variant="secondary" className="text-[10px]">{selectedNode.category}</Badge>}
+                  <Badge
                     variant="outline"
                     className={
-                      selectedNode.status === "mastered" ? "text-yellow-500 border-yellow-500" :
-                      selectedNode.status === "learning" ? "text-primary border-primary" :
-                      "text-gray-500 border-gray-500"
+                      selectedNode.status === "mastered" ? "text-yellow-500 border-yellow-500 text-[10px] capitalize" :
+                      selectedNode.status === "learning" ? "text-primary border-primary text-[10px] capitalize" :
+                      "text-gray-400 border-gray-500 text-[10px] capitalize"
                     }
                   >
                     {selectedNode.status}
                   </Badge>
                 </div>
+                <p className="text-[10px] text-muted-foreground mt-1.5">
+                  {describeNodeAxisPosition(selectedNode, graphData?.axes)}
+                </p>
               </div>
-              <Button variant="ghost" size="icon" onClick={() => setSelectedNode(null)}>
+              <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0" onClick={() => setSelectedNode(null)}>
                 <X className="h-4 w-4" />
               </Button>
             </div>
-            
+
             {selectedNode.status !== "unexplored" && (
-              <div className="mt-3">
-                <div className="flex justify-between text-sm mb-1">
+              <div>
+                <div className="flex justify-between text-xs mb-1">
                   <span className="text-muted-foreground">Mastery</span>
                   <span className="font-medium text-white">{selectedNode.mastery}%</span>
                 </div>
-                <div className="h-2 bg-muted rounded-full overflow-hidden">
+                <div className="h-1.5 bg-muted rounded-full overflow-hidden">
                   <div
                     className={`h-full rounded-full transition-all ${
                       selectedNode.status === "mastered" ? "bg-yellow-500" : "bg-primary"
@@ -701,11 +942,46 @@ export function KnowledgeGraph3D() {
                 </div>
               </div>
             )}
-            
-            <div className="flex gap-2 mt-4">
+
+            {selectedNeighbors.length > 0 && (
+              <div className="space-y-1.5 pt-1 border-t border-border/60">
+                <p className="text-[10px] uppercase tracking-wider text-muted-foreground flex items-center gap-1">
+                  <GitBranch className="h-3 w-3 text-primary" />
+                  Connected Topics ({selectedNeighbors.length})
+                </p>
+                <div className="flex flex-wrap gap-1">
+                  {selectedNeighbors.map(({ node: nb }) => (
+                    <button
+                      key={nb.id}
+                      type="button"
+                      onClick={() => handleNodeClick(nb)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] bg-muted/70 hover:bg-primary/20 text-foreground border border-border/60 transition-colors max-w-full"
+                    >
+                      <span
+                        className="w-1.5 h-1.5 rounded-full shrink-0"
+                        style={{ backgroundColor: getNodeColor(nb.status) }}
+                      />
+                      <span className="truncate max-w-[140px]">{nb.title}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="flex gap-2 pt-1">
               <Link href={`/rabbit-hole?topic=${selectedNode.id}`} className="flex-1">
                 <Button size="sm" className="w-full text-white">Explore Topic</Button>
               </Link>
+              {centeredNode && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={handleReset}
+                  title="Show full map"
+                >
+                  <Expand className="h-3.5 w-3.5" />
+                </Button>
+              )}
             </div>
           </Card>
         </motion.div>
@@ -777,15 +1053,26 @@ function MobileKnowledgeList({
   axes?: { x: string; y: string; z: string };
 }) {
   const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<"all" | "my_web" | "mastered">("all");
   const [selected, setSelected] = useState<GraphNode | null>(null);
 
+  const myWebCount = nodes.filter((n) => n.status !== "unexplored" || n.mastery > 0).length;
+  const masteredCount = nodes.filter((n) => n.status === "mastered" || n.mastery >= 80).length;
+
+  const byFilter =
+    filter === "my_web"
+      ? nodes.filter((n) => n.status !== "unexplored" || n.mastery > 0)
+      : filter === "mastered"
+        ? nodes.filter((n) => n.status === "mastered" || n.mastery >= 80)
+        : nodes;
+
   const filtered = query.trim()
-    ? nodes.filter(
+    ? byFilter.filter(
         (n) =>
           n.title.toLowerCase().includes(query.toLowerCase()) ||
           n.category?.toLowerCase().includes(query.toLowerCase())
       )
-    : nodes;
+    : byFilter;
 
   const statusColor: Record<GraphNode["status"], string> = {
     mastered: "#fbbf24",
@@ -796,13 +1083,33 @@ function MobileKnowledgeList({
 
   return (
     <div className="flex-1 w-full min-h-[calc(100dvh-3.5rem-5rem)] bg-[#0f172a] flex flex-col">
-      <div className="shrink-0 p-4 pb-2">
-        <h2 className="text-base font-semibold text-white mb-1">Knowledge Map</h2>
-        {axes && (
-          <p className="text-[10px] text-muted-foreground/70 mb-2 leading-tight">
-            {axes.x} · {axes.y} · {axes.z}
-          </p>
-        )}
+      <div className="shrink-0 p-4 pb-2 space-y-2">
+        <div>
+          <h2 className="text-base font-semibold text-white">Knowledge Map</h2>
+          {axes && (
+            <p className="text-[10px] text-muted-foreground/70 mt-0.5 leading-tight">
+              {axes.x} · {axes.y} · {axes.z}
+            </p>
+          )}
+        </div>
+        <div className="flex items-center gap-1.5">
+          {([
+            { id: "all", label: `All (${nodes.length})` },
+            { id: "my_web", label: `My Web (${myWebCount})` },
+            { id: "mastered", label: `Mastered (${masteredCount})` },
+          ] as const).map((tab) => (
+            <Button
+              key={tab.id}
+              type="button"
+              size="sm"
+              variant={filter === tab.id ? "default" : "outline"}
+              className="h-7 text-[11px] flex-1 px-2"
+              onClick={() => setFilter(tab.id)}
+            >
+              {tab.label}
+            </Button>
+          ))}
+        </div>
         <div className="relative">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
           <Input

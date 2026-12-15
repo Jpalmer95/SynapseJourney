@@ -1,4 +1,4 @@
-import { Suspense, lazy, useState } from "react";
+import { Suspense, lazy, useRef, useState } from "react";
 import { AnimatePresence } from "framer-motion";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
@@ -9,7 +9,7 @@ const RabbitHole = lazy(() =>
 );
 import { AppLayout } from "@/components/app-layout";
 import { MyCoursesStrip } from "@/components/my-courses-strip";
-import { CourseCreator } from "@/components/course-creator";
+import { CourseCreator, type CourseCreatorMode } from "@/components/course-creator";
 import { HomeSearch } from "@/components/home-search";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -38,6 +38,16 @@ export function HomePage() {
   const [selectedTopic, setSelectedTopic] = useState<Topic | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<Category | undefined>();
   const [resumeUnitId, setResumeUnitId] = useState<number | undefined>();
+  const [launchRequest, setLaunchRequest] = useState<{ mode: CourseCreatorMode; nonce: number } | null>(null);
+  const signInCtaRef = useRef<HTMLDivElement>(null);
+
+  const handleHeroModeClick = (mode: CourseCreatorMode) => {
+    if (user) {
+      setLaunchRequest({ mode, nonce: Date.now() });
+    } else {
+      signInCtaRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  };
 
   const { data: topics = [] } = useQuery<Topic[]>({
     queryKey: ["/api/topics"],
@@ -153,36 +163,68 @@ export function HomePage() {
                     </p>
                   </div>
 
-                  {/* Quick Mode Indicators */}
+                  {/* Quick Mode Indicators — click any card to jump straight into that learning mode */}
                   <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 gap-2.5 shrink-0">
-                    <div className="p-3 rounded-xl border border-border/60 bg-card/60">
-                      <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-400">
-                        <Target className="h-3.5 w-3.5" />
-                        1. JIT Laser Focus
+                    <button
+                      type="button"
+                      onClick={() => handleHeroModeClick("goal")}
+                      className="group p-3 rounded-xl border border-border/60 bg-card/60 text-left transition-all hover:border-amber-400/60 hover:bg-amber-500/10 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/60 cursor-pointer"
+                      data-testid="hero-mode-card-goal"
+                    >
+                      <div className="flex items-center justify-between gap-1.5 text-xs font-semibold text-amber-400">
+                        <span className="flex items-center gap-1.5">
+                          <Target className="h-3.5 w-3.5 shrink-0" />
+                          1. JIT Laser Focus
+                        </span>
+                        <ArrowRight className="h-3 w-3 opacity-0 -translate-x-1 transition-all group-hover:opacity-100 group-hover:translate-x-0 shrink-0" />
                       </div>
                       <p className="text-[11px] text-muted-foreground mt-0.5">3–5 surgical units to solve a challenge today</p>
-                    </div>
-                    <div className="p-3 rounded-xl border border-border/60 bg-card/60">
-                      <div className="flex items-center gap-1.5 text-xs font-semibold text-cyan-400">
-                        <Layers className="h-3.5 w-3.5" />
-                        2. Linear Spine + Branches
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleHeroModeClick("custom")}
+                      className="group p-3 rounded-xl border border-border/60 bg-card/60 text-left transition-all hover:border-cyan-400/60 hover:bg-cyan-500/10 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/60 cursor-pointer"
+                      data-testid="hero-mode-card-custom"
+                    >
+                      <div className="flex items-center justify-between gap-1.5 text-xs font-semibold text-cyan-400">
+                        <span className="flex items-center gap-1.5">
+                          <Layers className="h-3.5 w-3.5 shrink-0" />
+                          2. Linear Spine + Branches
+                        </span>
+                        <ArrowRight className="h-3 w-3 opacity-0 -translate-x-1 transition-all group-hover:opacity-100 group-hover:translate-x-0 shrink-0" />
                       </div>
                       <p className="text-[11px] text-muted-foreground mt-0.5">Intro primer → sequential depth & breadth nav</p>
-                    </div>
-                    <div className="p-3 rounded-xl border border-border/60 bg-card/60">
-                      <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-400">
-                        <Telescope className="h-3.5 w-3.5" />
-                        3. Agentic Open-Ended
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleHeroModeClick("agentic")}
+                      className="group p-3 rounded-xl border border-border/60 bg-card/60 text-left transition-all hover:border-emerald-400/60 hover:bg-emerald-500/10 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 cursor-pointer"
+                      data-testid="hero-mode-card-agentic"
+                    >
+                      <div className="flex items-center justify-between gap-1.5 text-xs font-semibold text-emerald-400">
+                        <span className="flex items-center gap-1.5">
+                          <Telescope className="h-3.5 w-3.5 shrink-0" />
+                          3. Agentic Open-Ended
+                        </span>
+                        <ArrowRight className="h-3 w-3 opacity-0 -translate-x-1 transition-all group-hover:opacity-100 group-hover:translate-x-0 shrink-0" />
                       </div>
                       <p className="text-[11px] text-muted-foreground mt-0.5">Scattered AI/Hermes learnings → logged to 3D Map</p>
-                    </div>
-                    <div className="p-3 rounded-xl border border-border/60 bg-card/60">
-                      <div className="flex items-center gap-1.5 text-xs font-semibold text-purple-400">
-                        <GitBranch className="h-3.5 w-3.5" />
-                        Cross-Domain Fusion
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleHeroModeClick("fuse")}
+                      className="group p-3 rounded-xl border border-border/60 bg-card/60 text-left transition-all hover:border-purple-400/60 hover:bg-purple-500/10 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-400/60 cursor-pointer"
+                      data-testid="hero-mode-card-fuse"
+                    >
+                      <div className="flex items-center justify-between gap-1.5 text-xs font-semibold text-purple-400">
+                        <span className="flex items-center gap-1.5">
+                          <GitBranch className="h-3.5 w-3.5 shrink-0" />
+                          Cross-Domain Fusion
+                        </span>
+                        <ArrowRight className="h-3 w-3 opacity-0 -translate-x-1 transition-all group-hover:opacity-100 group-hover:translate-x-0 shrink-0" />
                       </div>
                       <p className="text-[11px] text-muted-foreground mt-0.5">Synthesize 2–3 fields into a capstone build</p>
-                    </div>
+                    </button>
                   </div>
                 </div>
 
@@ -190,10 +232,13 @@ export function HomePage() {
                 {user ? (
                   <div className="mt-6 pt-5 border-t border-border/50 space-y-4">
                     <MyCoursesStrip onOpen={(topic, category) => handleDive(topic, category)} />
-                    <CourseCreator onStart={(topic, category) => handleDive(topic, category)} />
+                    <CourseCreator
+                      onStart={(topic, category) => handleDive(topic, category)}
+                      launchRequest={launchRequest}
+                    />
                   </div>
                 ) : (
-                  <div className="mt-5 pt-4 border-t border-border/50 flex flex-wrap items-center justify-between gap-3">
+                  <div ref={signInCtaRef} className="mt-5 pt-4 border-t border-border/50 flex flex-wrap items-center justify-between gap-3">
                     <p className="text-xs text-muted-foreground">
                       Sign in to track your 3D Knowledge Web, create custom JIT/Fusion courses with your own compute, or connect Hermes Agent via MCP.
                     </p>

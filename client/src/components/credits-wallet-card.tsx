@@ -10,6 +10,8 @@ import {
   ChevronDown,
   ChevronUp,
   Cpu,
+  Check,
+  SlidersHorizontal,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -65,11 +67,27 @@ interface CreditStatusResponse {
   }[];
 }
 
-export function CreditsWalletCard() {
+interface CreditsWalletCardProps {
+  activeProvider?: string;
+  activeProviderLabel?: string;
+  hasCustomByocConfigured?: boolean;
+  onUseCredits?: () => void;
+  isSwitchingProvider?: boolean;
+  onOpenAdditionalConfig?: () => void;
+}
+
+export function CreditsWalletCard({
+  activeProvider,
+  activeProviderLabel,
+  hasCustomByocConfigured = false,
+  onUseCredits,
+  isSwitchingProvider = false,
+  onOpenAdditionalConfig,
+}: CreditsWalletCardProps = {}) {
   const { toast } = useToast();
   const [buyingPackId, setBuyingPackId] = useState<string | null>(null);
   const [showLedger, setShowLedger] = useState(false);
-  const [showRouting, setShowRouting] = useState(true);
+  const [showRouting, setShowRouting] = useState(false);
 
   const { data, isLoading } = useQuery<CreditStatusResponse>({
     queryKey: ["/api/credits/status"],
@@ -146,21 +164,31 @@ export function CreditsWalletCard() {
 
   if (!data) return null;
   const activeTier = data.balance?.creditTierPreference || "balanced";
+  const balanceUsd = data.balance?.balanceUsd ?? 0;
+  const hasUsableBalance = (data.balance?.balanceMicros ?? 0) >= 1_500;
+  const isCreditsExplicitlySelected = activeProvider === "synapse_credits";
+  const isCreditsActive = isCreditsExplicitlySelected || (hasUsableBalance && !hasCustomByocConfigured);
 
   return (
-    <Card className="border-emerald-500/30 bg-gradient-to-br from-emerald-500/5 via-background to-cyan-500/5" data-testid="card-prepaid-credits">
+    <Card
+      className={cn(
+        "border-emerald-500/30 bg-gradient-to-br from-emerald-500/5 via-background to-cyan-500/5",
+        isCreditsActive && "ring-1 ring-emerald-500/30",
+      )}
+      data-testid="card-prepaid-credits"
+    >
       <CardHeader className="pb-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">
             <CardTitle className="text-base sm:text-lg flex items-center gap-2 flex-wrap">
               <Wallet className="h-5 w-5 text-emerald-500" />
-              <span>Optional Prepaid AI Credits (Zero-Setup Pay-As-You-Go)</span>
+              <span>Synapse Prepaid Credits (Zero-Setup Pay-As-You-Go)</span>
               <Badge variant="outline" className="text-[10px] border-emerald-500/40 text-emerald-500">
                 No Subscription · Never Expires
               </Badge>
             </CardTitle>
             <CardDescription className="text-xs">
-              Reading all courses and connecting your own AI key/subscription (BYOC/BYOS above) is <strong>always 100% free</strong>. Prepaid Credits are purely optional for learners who want instant Socratic/Feynman tutoring, MATLAB/Mathematica translation, and custom STEM course creation without setting up external API keys.
+              Fastest way to generate courses and use Socratic/Feynman AI tutoring with zero API setup. Reading all existing courses is <strong>always free</strong>, and you can connect your own subscription, API key, or local model ($0 platform cost) in <em>Additional Configurations</em> below.
             </CardDescription>
           </div>
 
@@ -169,19 +197,88 @@ export function CreditsWalletCard() {
               Current Balance
             </span>
             <span className="text-xl font-bold text-emerald-600 dark:text-emerald-400" data-testid="text-credit-balance">
-              ${(data.balance?.balanceUsd ?? 0).toFixed(2)}
+              ${balanceUsd.toFixed(2)}
             </span>
           </div>
         </div>
       </CardHeader>
 
       <CardContent className="space-y-5">
-        {/* Priority Guarantee */}
-        <div className="rounded-lg border border-border/70 bg-muted/30 p-3 text-xs text-muted-foreground flex items-start gap-2">
-          <ShieldCheck className="h-4 w-4 text-emerald-500 shrink-0 mt-0.5" />
-          <span>
-            <strong>Zero-Surprise Billing:</strong> Your own connected BYOC/BYOS provider above is always used first ($0 credits spent) unless you choose <em>Synapse Credits</em>. Credits deduct exact per-call token usage automatically, never auto-renew, and refund 100% if an upstream call errors.
-          </span>
+        {/* Active Compute Mode Selector Bar */}
+        <div className="rounded-lg border border-border/70 bg-background/80 p-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-2 min-w-0 flex-1">
+            <ShieldCheck className={cn("h-4 w-4 shrink-0 mt-0.5", isCreditsActive ? "text-emerald-500" : "text-primary")} />
+            <div className="text-xs space-y-0.5">
+              {isCreditsActive ? (
+                <>
+                  <p className="font-semibold text-emerald-600 dark:text-emerald-400">
+                    Active Compute: Synapse Prepaid Credits
+                  </p>
+                  <p className="text-muted-foreground">
+                    Course generation, quizzes, and Socratic/Feynman chat will deduct exact per-call usage from your balance. 100% refunded if an upstream call errors.
+                  </p>
+                </>
+              ) : hasCustomByocConfigured ? (
+                <>
+                  <p className="font-semibold text-foreground">
+                    Active Compute: {activeProviderLabel || "Your BYOC / BYOS Provider"} ($0 credits spent)
+                  </p>
+                  <p className="text-muted-foreground">
+                    Your own provider runs first. {hasUsableBalance ? "Click below to route through your Synapse Prepaid Credits instead." : "Top up credits below if you want instant zero-setup fallback."}
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="font-semibold text-foreground">
+                    Choose How to Power AI Generation
+                  </p>
+                  <p className="text-muted-foreground">
+                    Top up a one-time prepaid pack below for instant setup, or expand <em>Additional Configurations</em> underneath to connect your own free/paid AI provider.
+                  </p>
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            {onUseCredits && (
+              <Button
+                type="button"
+                size="sm"
+                variant={isCreditsExplicitlySelected ? "default" : "outline"}
+                disabled={isSwitchingProvider || (!hasUsableBalance && !isCreditsExplicitlySelected)}
+                onClick={onUseCredits}
+                className="h-8 text-xs gap-1.5"
+                data-testid="btn-use-synapse-credits"
+              >
+                {isSwitchingProvider ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : isCreditsActive ? (
+                  <Check className="h-3.5 w-3.5" />
+                ) : (
+                  <Wallet className="h-3.5 w-3.5" />
+                )}
+                {isCreditsExplicitlySelected
+                  ? "Using Prepaid Credits"
+                  : hasUsableBalance
+                    ? "Use Synapse Credits"
+                    : "Top Up to Activate"}
+              </Button>
+            )}
+            {onOpenAdditionalConfig && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={onOpenAdditionalConfig}
+                className="h-8 text-xs gap-1.5 text-muted-foreground hover:text-foreground"
+                data-testid="btn-open-byoc-configs"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                BYOC / BYOS Setup
+              </Button>
+            )}
+          </div>
         </div>
 
         {/* Prepaid Packs */}

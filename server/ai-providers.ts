@@ -857,10 +857,37 @@ export async function testByokConnection(config: ProviderConfig): Promise<Connec
         return done({ ok: false, provider: "minimax_oauth", message: "MiniMax OAuth token validation failed." });
       }
 
+      case "synapse_credits": {
+        const { isCreditsInferenceConfigured, getUserCreditSummary, MICROS_PER_USD } = await import("./credits-router");
+        if (!isCreditsInferenceConfigured()) {
+          return done({
+            ok: false,
+            provider: "synapse_credits",
+            message: "Platform Prepaid Credits inference is not configured on this server yet.",
+          });
+        }
+        if (!config.userId) {
+          return done({ ok: false, provider: "synapse_credits", message: "Sign in to check your Prepaid Credits wallet." });
+        }
+        const summary = await getUserCreditSummary(config.userId);
+        if (summary.balanceMicros < 1_500) {
+          return done({
+            ok: false,
+            provider: "synapse_credits",
+            message: `Your Prepaid Credits balance is $${(summary.balanceMicros / MICROS_PER_USD).toFixed(2)}. Purchase a credit pack above or connect a free BYOC/BYOS provider.`,
+          });
+        }
+        return done({
+          ok: true,
+          provider: "synapse_credits",
+          detail: `Synapse Prepaid Credits active — $${(summary.balanceMicros / MICROS_PER_USD).toFixed(2)} available (${summary.creditTierPreference} tier)`,
+        });
+      }
+
       default:
         return done({
           ok: false,
-          message: "Select an AI provider (xAI, Gemini, Anthropic, OpenRouter, Hugging Face, Ollama, LM Studio, or OpenAI-compatible) and add its credentials, then test.",
+          message: "Select Synapse Prepaid Credits or an AI provider (xAI, Gemini, Anthropic, OpenRouter, Hugging Face, Ollama, LM Studio, or OpenAI-compatible) and add its credentials, then test.",
         });
     }
   } catch (err: unknown) {
@@ -913,15 +940,17 @@ class ByokGrokProvider implements AIProvider {
 class ByokGeminiProvider implements AIProvider {
   name = "gemini-byok";
   private client: GoogleGenAI;
+  private model: string;
 
-  constructor(apiKey: string) {
+  constructor(apiKey: string, model?: string) {
     this.client = new GoogleGenAI({ apiKey });
+    this.model = model || "gemini-2.5-flash";
   }
 
   isConfigured(): boolean { return true; }
 
   async chat(messages: { role: string; content: string }[], options?: ChatOptions): Promise<string> {
-    const modelName = options?.model || DEFAULT_MODELS.gemini;
+    const modelName = options?.model || this.model || DEFAULT_MODELS.gemini;
     const chatContents = messages.map(m => ({
       role: m.role === "assistant" ? "model" : "user",
       parts: [{ text: m.content }],
@@ -1185,7 +1214,7 @@ export function getByokProvider(config: ProviderConfig): AIProvider | null {
       if (config.xaiKey) return new ByokGrokProvider(config.xaiKey, config.preferredModel);
       break;
     case "gemini":
-      if (config.geminiKey) return new ByokGeminiProvider(config.geminiKey);
+      if (config.geminiKey) return new ByokGeminiProvider(config.geminiKey, config.preferredModel);
       break;
     case "anthropic":
       if (config.anthropicKey) return new ByokAnthropicProvider(config.anthropicKey, config.preferredModel);
@@ -1206,7 +1235,7 @@ export function getByokProvider(config: ProviderConfig): AIProvider | null {
     return new ByokGrokProvider(config.xaiKey, config.preferredModel);
   }
   if (config.geminiKey) {
-    return new ByokGeminiProvider(config.geminiKey);
+    return new ByokGeminiProvider(config.geminiKey, config.preferredModel);
   }
   if (config.openRouterKey) {
     return new OpenRouterProvider(config.openRouterKey, config.preferredModel);
@@ -1230,8 +1259,29 @@ export function getByokProvider(config: ProviderConfig): AIProvider | null {
 }
 
 /**
- * Generate content using ONLY the learner's BYOC keys or BYOS OAuth subscriptions.
- * No platform free-pool fallback (prevents compute abuse).
+ * Check whether the learner has ANY valid generation source: either BYOC/BYOS
+ * credentials OR a usable Synapse Prepaid Credits balance.
+ */
+export async function hasByokOrCredits(config?: ProviderConfig | null): Promise<boolean> {
+  if (!config) return false;
+  if (config.provider === "synapse_credits") {
+    if (config.userId) {
+      const { hasUsableCreditBalance } = await import("./credits-router");
+      if (await hasUsableCreditBalance(config.userId)) return true;
+    }
+    return validateByokCredentials(config).valid;
+  }
+  if (validateByokCredentials(config).valid) return true;
+  if (config.userId) {
+    const { hasUsableCreditBalance } = await import("./credits-router");
+    return hasUsableCreditBalance(config.userId);
+  }
+  return false;
+}
+
+/**
+ * Generate content using ONLY the learner's BYOC keys or BYOS OAuth subscriptions,
+ * or optional Synapse Prepaid Credits. No platform free-pool fallback.
  *
  * For Hermes-authored content, use POST /api/learn/ingest instead —
  * generation happens in Hermes; Synapse only stores the result.
@@ -1327,6 +1377,278 @@ export function providerConfigFromProfile(profile: {
       profile?.oauthSubscriptions && typeof profile.oauthSubscriptions === "object"
         ? (profile.oauthSubscriptions as StoredOAuthSubscriptionsMap)
         : undefined,
+  };
+}
+
+export interface DiscoveredModelOption {
+  id: string;
+  label?: string;
+  detail?: string;
+  verified?: boolean;
+}
+
+const CURATED_PROVIDER_MODELS: Record<string, DiscoveredModelOption[]> = {
+  openrouter: [
+    { id: "google/gemini-2.5-flash", label: "Gemini 2.5 Flash", detail: "Fast & affordable general default" },
+    { id: "google/gemini-2.5-pro", label: "Gemini 2.5 Pro", detail: "Strong STEM & reasoning" },
+    { id: "google/gemini-2.5-flash-lite", label: "Gemini 2.5 Flash Lite", detail: "Ultra-low cost" },
+    { id: "anthropic/claude-sonnet-4", label: "Claude Sonnet 4", detail: "High-precision writing & coding" },
+    { id: "anthropic/claude-3.5-sonnet", label: "Claude 3.5 Sonnet", detail: "Proven balanced model" },
+    { id: "openai/gpt-4o-mini", label: "GPT-4o Mini", detail: "Low cost, reliable JSON" },
+    { id: "openai/gpt-4.1", label: "GPT-4.1", detail: "Strong instruction following" },
+    { id: "deepseek/deepseek-chat-v3-0324", label: "DeepSeek V3", detail: "High value open-weights" },
+    { id: "x-ai/grok-3-mini", label: "Grok 3 Mini", detail: "Fast reasoning" },
+    { id: "qwen/qwen3-235b-a22b", label: "Qwen 3 235B", detail: "Strong open-weight STEM" },
+  ],
+  xai: [
+    { id: "grok-3-mini", label: "Grok 3 Mini", detail: "Fast reasoning default" },
+    { id: "grok-3", label: "Grok 3", detail: "Flagship general reasoning" },
+    { id: "grok-4", label: "Grok 4", detail: "Frontier STEM & analysis" },
+    { id: "grok-4.20-reasoning", label: "Grok 4.20 Reasoning", detail: "Deep course authoring" },
+  ],
+  xai_oauth: [
+    { id: "grok-3-mini", label: "Grok 3 Mini", detail: "Fast reasoning default" },
+    { id: "grok-3", label: "Grok 3", detail: "Flagship reasoning" },
+    { id: "grok-4", label: "Grok 4", detail: "Frontier STEM" },
+    { id: "grok-4.20-reasoning", label: "Grok 4.20 Reasoning", detail: "Deep course authoring" },
+  ],
+  gemini: [
+    { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash", detail: "Fast, free-tier friendly default" },
+    { id: "gemini-2.5-pro", label: "Gemini 2.5 Pro", detail: "Deep STEM & derivation accuracy" },
+    { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash Lite", detail: "Ultra-fast, lowest cost" },
+    { id: "gemini-2.0-flash", label: "Gemini 2.0 Flash", detail: "Stable fallback" },
+  ],
+  anthropic: [
+    { id: "claude-sonnet-4-20250514", label: "Claude Sonnet 4", detail: "Balanced coding & teaching default" },
+    { id: "claude-opus-4-20250514", label: "Claude Opus 4", detail: "Frontier depth & rigor" },
+    { id: "claude-3-7-sonnet-20250219", label: "Claude 3.7 Sonnet", detail: "Hybrid reasoning" },
+    { id: "claude-3-5-haiku-20241022", label: "Claude 3.5 Haiku", detail: "Fast & economical" },
+  ],
+  huggingface: [
+    { id: "meta-llama/Llama-3.3-70B-Instruct", label: "Llama 3.3 70B Instruct", detail: "Default general model" },
+    { id: "Qwen/Qwen2.5-72B-Instruct", label: "Qwen 2.5 72B Instruct", detail: "Strong STEM & coding" },
+    { id: "deepseek-ai/DeepSeek-R1", label: "DeepSeek R1", detail: "Reasoning model" },
+    { id: "mistralai/Mistral-Small-24B-Instruct-2501", label: "Mistral Small 24B", detail: "Fast open model" },
+  ],
+  ollama: [
+    { id: "llama3.2", label: "llama3.2", detail: "Lightweight local default" },
+    { id: "qwen2.5:14b", label: "qwen2.5:14b", detail: "Strong local STEM & JSON" },
+    { id: "qwen3:14b", label: "qwen3:14b", detail: "Modern local reasoning" },
+    { id: "deepseek-r1:14b", label: "deepseek-r1:14b", detail: "Local reasoning" },
+    { id: "gemma3:12b", label: "gemma3:12b", detail: "Fast local general" },
+  ],
+  lmstudio: [
+    { id: "local-model", label: "Currently loaded model", detail: "Leave blank or use loaded model" },
+    { id: "qwen2.5-14b-instruct", label: "qwen2.5-14b-instruct", detail: "Common local instruct model" },
+    { id: "llama-3.3-70b-instruct", label: "llama-3.3-70b-instruct", detail: "Large local model" },
+  ],
+  custom_openai: [
+    { id: "default", label: "Server default", detail: "Uses endpoint's active model" },
+  ],
+  nous_oauth: [
+    { id: "deepseek/deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash", detail: "Nous Portal default" },
+    { id: "moonshotai/kimi-k2.6", label: "Kimi K2.6", detail: "Long-context reasoning" },
+    { id: "Hermes-4-70B", label: "Hermes 4 70B", detail: "Nous Research flagship" },
+  ],
+  openai_codex: [
+    { id: "gpt-5.4", label: "GPT-5.4", detail: "ChatGPT Codex default" },
+    { id: "gpt-5.3-codex", label: "GPT-5.3 Codex", detail: "Coding & STEM specialist" },
+    { id: "o4-mini", label: "o4-mini", detail: "Fast reasoning" },
+  ],
+  minimax_oauth: [
+    { id: "MiniMax-M2.5", label: "MiniMax M2.5", detail: "MiniMax default" },
+    { id: "MiniMax-M2.5-highspeed", label: "MiniMax M2.5 Highspeed", detail: "Low-latency variant" },
+  ],
+};
+
+function mergeCuratedAndLive(
+  live: DiscoveredModelOption[],
+  curated: DiscoveredModelOption[],
+): DiscoveredModelOption[] {
+  const seen = new Set<string>();
+  const out: DiscoveredModelOption[] = [];
+  for (const m of live) {
+    if (!m.id || seen.has(m.id)) continue;
+    seen.add(m.id);
+    out.push({ ...m, verified: true });
+  }
+  for (const c of curated) {
+    if (!c.id || seen.has(c.id)) continue;
+    seen.add(c.id);
+    out.push(c);
+  }
+  return out;
+}
+
+/**
+ * Discover validated models for a provider: queries the provider's live /models (or /api/tags)
+ * endpoint when reachable/configured, falling back gracefully to curated provider models.
+ */
+export async function discoverProviderModels(
+  config: ProviderConfig,
+  providerOverride?: string,
+): Promise<{ models: DiscoveredModelOption[]; source: "live" | "curated"; note?: string }> {
+  const target = (providerOverride || config.provider || "openrouter").trim();
+  const curated = CURATED_PROVIDER_MODELS[target] || [];
+  const timeout = () => AbortSignal.timeout(8_000);
+
+  try {
+    if (target === "openrouter" || target === "openrouter_credits") {
+      const { getOpenRouterModelCatalog } = await import("./credits-router");
+      const catalog = await getOpenRouterModelCatalog();
+      if (catalog.length > 0) {
+        const live: DiscoveredModelOption[] = catalog.map((m) => ({
+          id: m.id,
+          label: m.name !== m.id ? m.name : undefined,
+          detail: `$${m.promptUsdPer1M}/$${m.completionUsdPer1M} per 1M${m.contextLength ? ` · ${Math.round(m.contextLength / 1000)}k ctx` : ""}`,
+          verified: true,
+        }));
+        return { models: live, source: "live", note: `${live.length} live OpenRouter models with real-time pricing` };
+      }
+      return { models: CURATED_PROVIDER_MODELS.openrouter, source: "curated" };
+    }
+
+    if (target === "ollama" && config.ollamaUrl) {
+      const base = config.ollamaUrl.replace(/\/+$/, "");
+      const r = await fetch(`${base}/api/tags`, { signal: timeout() });
+      if (r.ok) {
+        const data: any = await r.json().catch(() => null);
+        const live: DiscoveredModelOption[] = Array.isArray(data?.models)
+          ? data.models.map((m: any) => ({
+              id: String(m.name || m.model || ""),
+              detail: m.details?.parameter_size ? `Local · ${m.details.parameter_size}` : "Installed on your Ollama",
+              verified: true,
+            })).filter((m: DiscoveredModelOption) => m.id)
+          : [];
+        if (live.length > 0) {
+          return { models: mergeCuratedAndLive(live, curated), source: "live", note: `${live.length} model(s) detected on your Ollama server` };
+        }
+      }
+    }
+
+    if ((target === "lmstudio" && config.lmStudioUrl) || (target === "custom_openai" && config.customOpenaiUrl)) {
+      const base = (target === "lmstudio" ? config.lmStudioUrl! : config.customOpenaiUrl!).replace(/\/+$/, "");
+      const key = target === "lmstudio" ? "lm-studio" : config.customOpenaiKey || "local";
+      const r = await fetch(`${base}/models`, {
+        headers: { Authorization: `Bearer ${key}` },
+        signal: timeout(),
+      });
+      if (r.ok) {
+        const data: any = await r.json().catch(() => null);
+        const arr = Array.isArray(data?.data) ? data.data : Array.isArray(data) ? data : [];
+        const live: DiscoveredModelOption[] = arr
+          .map((m: any) => ({
+            id: String(m?.id || m || ""),
+            detail: "Detected on endpoint",
+            verified: true,
+          }))
+          .filter((m: DiscoveredModelOption) => m.id);
+        if (live.length > 0) {
+          return { models: mergeCuratedAndLive(live, curated), source: "live", note: `${live.length} model(s) reported by server` };
+        }
+      }
+    }
+
+    if (target === "xai" && config.xaiKey) {
+      const r = await fetch("https://api.x.ai/v1/models", {
+        headers: { Authorization: `Bearer ${config.xaiKey}` },
+        signal: timeout(),
+      });
+      if (r.ok) {
+        const data: any = await r.json().catch(() => null);
+        const live: DiscoveredModelOption[] = (Array.isArray(data?.data) ? data.data : [])
+          .map((m: any) => ({ id: String(m?.id || ""), detail: "xAI API", verified: true }))
+          .filter((m: DiscoveredModelOption) => m.id);
+        if (live.length > 0) {
+          return { models: mergeCuratedAndLive(live, curated), source: "live", note: `${live.length} live xAI models` };
+        }
+      }
+    }
+
+    if (target === "xai_oauth" && hasUsableOAuthSubscription(config.oauthSubscriptions, "xai_oauth")) {
+      const creds = await resolveOAuthRuntimeCredentials(config.userId, "xai_oauth", config.oauthSubscriptions);
+      const r = await fetch(`${creds.inferenceBaseUrl}/models`, {
+        headers: { Authorization: `Bearer ${creds.accessToken}` },
+        signal: timeout(),
+      });
+      if (r.ok) {
+        const data: any = await r.json().catch(() => null);
+        const live: DiscoveredModelOption[] = (Array.isArray(data?.data) ? data.data : [])
+          .map((m: any) => ({ id: String(m?.id || ""), detail: "xAI OAuth", verified: true }))
+          .filter((m: DiscoveredModelOption) => m.id);
+        if (live.length > 0) {
+          return { models: mergeCuratedAndLive(live, curated), source: "live", note: `${live.length} live xAI OAuth models` };
+        }
+      }
+    }
+
+    if (target === "nous_oauth" && hasUsableOAuthSubscription(config.oauthSubscriptions, "nous_oauth")) {
+      const creds = await resolveOAuthRuntimeCredentials(config.userId, "nous_oauth", config.oauthSubscriptions);
+      const r = await fetch(`${creds.inferenceBaseUrl}/models`, {
+        headers: { Authorization: `Bearer ${creds.accessToken}` },
+        signal: timeout(),
+      });
+      if (r.ok) {
+        const data: any = await r.json().catch(() => null);
+        const live: DiscoveredModelOption[] = (Array.isArray(data?.data) ? data.data : [])
+          .map((m: any) => ({ id: String(m?.id || ""), detail: "Nous Portal", verified: true }))
+          .filter((m: DiscoveredModelOption) => m.id);
+        if (live.length > 0) {
+          return { models: mergeCuratedAndLive(live, curated), source: "live", note: `${live.length} live Nous Portal models` };
+        }
+      }
+    }
+
+    if (target === "gemini" && config.geminiKey) {
+      const r = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(config.geminiKey)}`,
+        { signal: timeout() },
+      );
+      if (r.ok) {
+        const data: any = await r.json().catch(() => null);
+        const live: DiscoveredModelOption[] = (Array.isArray(data?.models) ? data.models : [])
+          .filter((m: any) => Array.isArray(m?.supportedGenerationMethods) && m.supportedGenerationMethods.includes("generateContent"))
+          .map((m: any) => ({
+            id: String(m?.name || "").replace(/^models\//, ""),
+            label: typeof m?.displayName === "string" ? m.displayName : undefined,
+            detail: "Google Gemini API",
+            verified: true,
+          }))
+          .filter((m: DiscoveredModelOption) => m.id && m.id.startsWith("gemini"));
+        if (live.length > 0) {
+          return { models: mergeCuratedAndLive(live, curated), source: "live", note: `${live.length} live Gemini models` };
+        }
+      }
+    }
+
+    if (target === "anthropic" && config.anthropicKey) {
+      const r = await fetch("https://api.anthropic.com/v1/models", {
+        headers: { "x-api-key": config.anthropicKey, "anthropic-version": "2023-06-01" },
+        signal: timeout(),
+      });
+      if (r.ok) {
+        const data: any = await r.json().catch(() => null);
+        const live: DiscoveredModelOption[] = (Array.isArray(data?.data) ? data.data : [])
+          .map((m: any) => ({
+            id: String(m?.id || ""),
+            label: typeof m?.display_name === "string" ? m.display_name : undefined,
+            detail: "Anthropic API",
+            verified: true,
+          }))
+          .filter((m: DiscoveredModelOption) => m.id);
+        if (live.length > 0) {
+          return { models: mergeCuratedAndLive(live, curated), source: "live", note: `${live.length} live Claude models` };
+        }
+      }
+    }
+  } catch (err) {
+    console.warn(`[AI Models] Live discovery failed for ${target}:`, err instanceof Error ? err.message : String(err));
+  }
+
+  return {
+    models: curated,
+    source: "curated",
+    note: curated.length > 0 ? "Curated models (paste key/URL or type any custom model ID)" : "Enter any custom model ID supported by your endpoint",
   };
 }
 

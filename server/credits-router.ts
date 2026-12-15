@@ -101,87 +101,404 @@ export interface ModeModelSpec {
   /** Conservative worst-case raw USD per 1M output tokens */
   estOutputUsdPer1M: number;
   description: string;
+  /** True when the effective model was overridden from defaults (triggers live pricing check / high fallback floor) */
+  isCustomOverride?: boolean;
+}
+
+export interface PlatformCreditModelOverrides {
+  technical_course?: string;
+  technical_fallback?: string;
+  general_course?: string;
+  general_fallback?: string;
+  tutor_balanced?: string;
+  tutor_socratic?: string;
+  tutor_feynman?: string;
+  tutor_direct?: string;
+  tutor_economy?: string;
+  tutor_frontier?: string;
+  code_translate?: string;
+  code_fallback?: string;
+  quiz_distill?: string;
+}
+
+export interface PlatformCreditConfig {
+  modelOverrides: PlatformCreditModelOverrides;
+  markupMultiplier: number | null;
+  maxSingleCallRawUsd: number | null;
+  updatedBy: string | null;
+  updatedAt: string | null;
+}
+
+export interface OpenRouterCatalogModel {
+  id: string;
+  name: string;
+  contextLength: number | null;
+  promptUsdPer1M: number;
+  completionUsdPer1M: number;
+}
+
+const MIN_PROFIT_MARKUP_FLOOR = 1.35;
+const MAX_MARKUP_CEILING = 5.0;
+const RESERVE_VOLATILITY_BUFFER = 1.15; // 15% reserve buffer above live OpenRouter pricing against intra-TTL spikes
+const UNKNOWN_OVERRIDE_INPUT_USD_PER_1M = 5.0; // Conservative safety floor if live pricing lookup fails for a custom slug
+const UNKNOWN_OVERRIDE_OUTPUT_USD_PER_1M = 25.0;
+
+// In-memory runtime cache for DB-backed admin overrides (hydrated asynchronously; sync-safe for selftests)
+let runtimeConfigCache: PlatformCreditConfig = {
+  modelOverrides: {},
+  markupMultiplier: null,
+  maxSingleCallRawUsd: null,
+  updatedBy: null,
+  updatedAt: null,
+};
+let runtimeConfigLoadedAt = 0;
+let platformConfigTableEnsured = false;
+const RUNTIME_CONFIG_TTL_MS = 60_000;
+
+// In-memory live OpenRouter model catalog & pricing cache (15 min TTL)
+let openRouterCatalogCache: { fetchedAt: number; models: OpenRouterCatalogModel[]; byId: Map<string, OpenRouterCatalogModel> } | null = null;
+const OPENROUTER_CATALOG_TTL_MS = 15 * 60 * 1000;
+
+export async function getOpenRouterModelCatalog(options?: { forceRefresh?: boolean }): Promise<OpenRouterCatalogModel[]> {
+  const now = Date.now();
+  if (!options?.forceRefresh && openRouterCatalogCache && now - openRouterCatalogCache.fetchedAt < OPENROUTER_CATALOG_TTL_MS) {
+    return openRouterCatalogCache.models;
+  }
+  try {
+    const resp = await fetch("https://openrouter.ai/api/v1/models", {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!resp.ok) {
+      return openRouterCatalogCache?.models || [];
+    }
+    const json: any = await resp.json();
+    const rawList: any[] = Array.isArray(json?.data) ? json.data : [];
+    const models: OpenRouterCatalogModel[] = [];
+    const byId = new Map<string, OpenRouterCatalogModel>();
+    for (const m of rawList) {
+      const id = typeof m?.id === "string" ? m.id.trim() : "";
+      if (!id) continue;
+      const promptPerTok = Number(m?.pricing?.prompt);
+      const completionPerTok = Number(m?.pricing?.completion);
+      const promptUsdPer1M = Number.isFinite(promptPerTok) && promptPerTok >= 0 ? promptPerTok * 1_000_000 : 0;
+      const completionUsdPer1M = Number.isFinite(completionPerTok) && completionPerTok >= 0 ? completionPerTok * 1_000_000 : 0;
+      const item: OpenRouterCatalogModel = {
+        id,
+        name: typeof m?.name === "string" && m.name.trim() ? m.name.trim() : id,
+        contextLength: typeof m?.context_length === "number" ? m.context_length : null,
+        promptUsdPer1M: Number(promptUsdPer1M.toFixed(4)),
+        completionUsdPer1M: Number(completionUsdPer1M.toFixed(4)),
+      };
+      models.push(item);
+      byId.set(id, item);
+    }
+    openRouterCatalogCache = { fetchedAt: now, models, byId };
+    return models;
+  } catch (err) {
+    console.warn("[Credits Regulator] Failed to refresh live OpenRouter pricing catalog:", err instanceof Error ? err.message : String(err));
+    return openRouterCatalogCache?.models || [];
+  }
+}
+
+export function getCachedOpenRouterPricing(modelId: string): OpenRouterCatalogModel | null {
+  return openRouterCatalogCache?.byId.get(modelId) || null;
+}
+
+export async function getLiveOpenRouterModelPricing(modelId: string): Promise<OpenRouterCatalogModel | null> {
+  if (!openRouterCatalogCache || Date.now() - openRouterCatalogCache.fetchedAt >= OPENROUTER_CATALOG_TTL_MS) {
+    await getOpenRouterModelCatalog();
+  }
+  return openRouterCatalogCache?.byId.get(modelId) || null;
+}
+
+async function ensurePlatformCreditConfigTable(): Promise<void> {
+  if (platformConfigTableEnsured) return;
+  const db = await getDb();
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS platform_credit_config (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      model_overrides JSONB NOT NULL DEFAULT '{}'::jsonb,
+      markup_multiplier DOUBLE PRECISION,
+      max_single_call_raw_usd DOUBLE PRECISION,
+      updated_by TEXT,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+  platformConfigTableEnsured = true;
+}
+
+export async function ensurePlatformCreditConfigLoaded(force = false): Promise<PlatformCreditConfig> {
+  const now = Date.now();
+  if (!force && runtimeConfigLoadedAt > 0 && now - runtimeConfigLoadedAt < RUNTIME_CONFIG_TTL_MS) {
+    return runtimeConfigCache;
+  }
+  try {
+    await ensurePlatformCreditConfigTable();
+    const db = await getDb();
+    const res: any = await db.execute(sql`
+      SELECT model_overrides, markup_multiplier, max_single_call_raw_usd, updated_by, updated_at
+      FROM platform_credit_config
+      WHERE id = 1
+      LIMIT 1
+    `);
+    const row = (res.rows ?? res)[0];
+    if (row) {
+      const overrides =
+        row.model_overrides && typeof row.model_overrides === "object"
+          ? (row.model_overrides as PlatformCreditModelOverrides)
+          : {};
+      runtimeConfigCache = {
+        modelOverrides: overrides,
+        markupMultiplier: row.markup_multiplier != null ? Number(row.markup_multiplier) : null,
+        maxSingleCallRawUsd: row.max_single_call_raw_usd != null ? Number(row.max_single_call_raw_usd) : null,
+        updatedBy: row.updated_by ? String(row.updated_by) : null,
+        updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : null,
+      };
+    } else {
+      runtimeConfigCache = {
+        modelOverrides: {},
+        markupMultiplier: null,
+        maxSingleCallRawUsd: null,
+        updatedBy: null,
+        updatedAt: null,
+      };
+    }
+    runtimeConfigLoadedAt = now;
+  } catch (err) {
+    console.warn("[Credits Config] Could not load platform_credit_config from DB; using env defaults:", err instanceof Error ? err.message : String(err));
+  }
+  return runtimeConfigCache;
+}
+
+export async function savePlatformCreditConfig(params: {
+  modelOverrides: PlatformCreditModelOverrides;
+  markupMultiplier?: number | null;
+  maxSingleCallRawUsd?: number | null;
+  updatedBy: string;
+}): Promise<PlatformCreditConfig> {
+  await ensurePlatformCreditConfigTable();
+
+  // Sanitize overrides: strip empty strings so env defaults take over cleanly
+  const cleanedOverrides: PlatformCreditModelOverrides = {};
+  const allowedKeys: (keyof PlatformCreditModelOverrides)[] = [
+    "technical_course",
+    "technical_fallback",
+    "general_course",
+    "general_fallback",
+    "tutor_balanced",
+    "tutor_socratic",
+    "tutor_feynman",
+    "tutor_direct",
+    "tutor_economy",
+    "tutor_frontier",
+    "code_translate",
+    "code_fallback",
+    "quiz_distill",
+  ];
+  for (const k of allowedKeys) {
+    const val = params.modelOverrides?.[k];
+    if (typeof val === "string" && val.trim().length > 0) {
+      cleanedOverrides[k] = val.trim().slice(0, 160);
+    }
+  }
+
+  let markup: number | null = null;
+  if (params.markupMultiplier != null && Number.isFinite(params.markupMultiplier)) {
+    markup = Math.min(MAX_MARKUP_CEILING, Math.max(MIN_PROFIT_MARKUP_FLOOR, Number(params.markupMultiplier)));
+  }
+
+  let maxRaw: number | null = null;
+  if (params.maxSingleCallRawUsd != null && Number.isFinite(params.maxSingleCallRawUsd)) {
+    maxRaw = Math.min(5.0, Math.max(0.05, Number(params.maxSingleCallRawUsd)));
+  }
+
+  const db = await getDb();
+  await db.execute(sql`
+    INSERT INTO platform_credit_config (id, model_overrides, markup_multiplier, max_single_call_raw_usd, updated_by, updated_at)
+    VALUES (1, ${JSON.stringify(cleanedOverrides)}::jsonb, ${markup}, ${maxRaw}, ${params.updatedBy}, CURRENT_TIMESTAMP)
+    ON CONFLICT (id) DO UPDATE
+      SET model_overrides = ${JSON.stringify(cleanedOverrides)}::jsonb,
+          markup_multiplier = ${markup},
+          max_single_call_raw_usd = ${maxRaw},
+          updated_by = ${params.updatedBy},
+          updated_at = CURRENT_TIMESTAMP
+  `);
+
+  runtimeConfigCache = {
+    modelOverrides: cleanedOverrides,
+    markupMultiplier: markup,
+    maxSingleCallRawUsd: maxRaw,
+    updatedBy: params.updatedBy,
+    updatedAt: new Date().toISOString(),
+  };
+  runtimeConfigLoadedAt = Date.now();
+  return runtimeConfigCache;
 }
 
 export function getCreditsMarkupMultiplier(): number {
+  const override = runtimeConfigCache.markupMultiplier;
+  if (typeof override === "number" && Number.isFinite(override) && override >= MIN_PROFIT_MARKUP_FLOOR) {
+    return Math.min(override, MAX_MARKUP_CEILING);
+  }
   const raw = Number(process.env.CREDITS_MARKUP_MULTIPLIER || "2.2");
-  if (!Number.isFinite(raw) || raw < 1.35) return 2.2; // hard floor: never below 1.35x so Stripe + variance never cause loss
+  if (!Number.isFinite(raw) || raw < MIN_PROFIT_MARKUP_FLOOR) return 2.2; // hard floor: never below 1.35x so Stripe + variance never cause loss
+  return Math.min(raw, MAX_MARKUP_CEILING);
+}
+
+export function getMaxSingleCallRawUsd(): number {
+  const override = runtimeConfigCache.maxSingleCallRawUsd;
+  if (typeof override === "number" && Number.isFinite(override) && override >= 0.05) {
+    return Math.min(override, 5.0);
+  }
+  const raw = Number(process.env.CREDITS_MAX_SINGLE_CALL_RAW_USD || "0.75");
+  if (!Number.isFinite(raw) || raw < 0.05) return 0.75;
   return Math.min(raw, 5.0);
+}
+
+export function getEnvDefaultCreditModels(): Required<PlatformCreditModelOverrides> {
+  const tutorBalanced = process.env.OPENROUTER_MODEL_TUTOR || "google/gemini-2.5-flash";
+  return {
+    technical_course: process.env.OPENROUTER_MODEL_TECHNICAL_COURSE || "google/gemini-4-neon",
+    technical_fallback: process.env.OPENROUTER_MODEL_TECHNICAL_FALLBACK || "google/gemini-2.5-pro",
+    general_course: process.env.OPENROUTER_MODEL_GENERAL_COURSE || "google/gemini-2.5-flash",
+    general_fallback: process.env.OPENROUTER_MODEL_GENERAL_FALLBACK || "google/gemini-3.8-flash",
+    tutor_balanced: tutorBalanced,
+    tutor_socratic: process.env.OPENROUTER_MODEL_TUTOR_SOCRATIC || tutorBalanced,
+    tutor_feynman: process.env.OPENROUTER_MODEL_TUTOR_FEYNMAN || tutorBalanced,
+    tutor_direct: process.env.OPENROUTER_MODEL_TUTOR_DIRECT || tutorBalanced,
+    tutor_economy: process.env.OPENROUTER_MODEL_TUTOR_ECONOMY || "google/gemini-2.5-flash-lite",
+    tutor_frontier: process.env.OPENROUTER_MODEL_TUTOR_FRONTIER || "google/gemini-4-neon",
+    code_translate: process.env.OPENROUTER_MODEL_CODE_TRANSLATE || "google/gemini-2.5-flash",
+    code_fallback: process.env.OPENROUTER_MODEL_CODE_FALLBACK || "google/gemini-4-neon",
+    quiz_distill: process.env.OPENROUTER_MODEL_QUIZ_DISTILL || "google/gemini-2.5-flash-lite",
+  };
 }
 
 /**
  * Resolve the preselected OpenRouter model + token caps for each platform mode.
- * All slugs are env-overridable without redeploying!
+ * Priority: Admin DB runtime override -> ENV variable -> safe built-in default.
  */
 export function resolveModeModelSpec(
   mode: CreditInferenceMode,
   tier: CreditTierPreference = "balanced",
 ): ModeModelSpec {
-  const techPrimary = process.env.OPENROUTER_MODEL_TECHNICAL_COURSE || "google/gemini-4-neon";
-  const techFallback = process.env.OPENROUTER_MODEL_TECHNICAL_FALLBACK || "google/gemini-2.5-pro";
-  const generalPrimary = process.env.OPENROUTER_MODEL_GENERAL_COURSE || "google/gemini-2.5-flash";
-  const generalFallback = process.env.OPENROUTER_MODEL_GENERAL_FALLBACK || "google/gemini-3.8-flash";
-  const tutorEconomy = process.env.OPENROUTER_MODEL_TUTOR_ECONOMY || "google/gemini-2.5-flash-lite";
-  const tutorBalanced = process.env.OPENROUTER_MODEL_TUTOR || "google/gemini-2.5-flash";
-  const tutorFrontier = process.env.OPENROUTER_MODEL_TUTOR_FRONTIER || "google/gemini-4-neon";
-  const codePrimary = process.env.OPENROUTER_MODEL_CODE_TRANSLATE || "google/gemini-2.5-flash";
-  const codeFallback = process.env.OPENROUTER_MODEL_CODE_FALLBACK || "google/gemini-4-neon";
-  const quizPrimary = process.env.OPENROUTER_MODEL_QUIZ_DISTILL || "google/gemini-2.5-flash-lite";
+  const ov = runtimeConfigCache.modelOverrides || {};
+  const envDefaults = getEnvDefaultCreditModels();
+
+  const pick = (key: keyof PlatformCreditModelOverrides): { model: string; overridden: boolean } => {
+    const dbVal = ov[key]?.trim();
+    if (dbVal) return { model: dbVal, overridden: true };
+    return { model: envDefaults[key], overridden: false };
+  };
+
+  const techPrimary = pick("technical_course");
+  const techFallback = pick("technical_fallback");
+  const generalPrimary = pick("general_course");
+  const generalFallback = pick("general_fallback");
+  const tutorEconomy = pick("tutor_economy");
+  const tutorBalanced = pick("tutor_balanced");
+  const tutorFrontier = pick("tutor_frontier");
+  const codePrimary = pick("code_translate");
+  const codeFallback = pick("code_fallback");
+  const quizPrimary = pick("quiz_distill");
+
+  const applyCachedLiveRates = (spec: ModeModelSpec): ModeModelSpec => {
+    const livePrimary = getCachedOpenRouterPricing(spec.primaryModel);
+    const liveFallback = getCachedOpenRouterPricing(spec.fallbackModel);
+    if (livePrimary || liveFallback) {
+      const liveIn = Math.max(livePrimary?.promptUsdPer1M ?? 0, liveFallback?.promptUsdPer1M ?? 0);
+      const liveOut = Math.max(livePrimary?.completionUsdPer1M ?? 0, liveFallback?.completionUsdPer1M ?? 0);
+      if (liveIn > 0 || liveOut > 0) {
+        return {
+          ...spec,
+          estInputUsdPer1M: Math.max(spec.isCustomOverride ? 0 : spec.estInputUsdPer1M, liveIn),
+          estOutputUsdPer1M: Math.max(spec.isCustomOverride ? 0 : spec.estOutputUsdPer1M, liveOut),
+        };
+      }
+    }
+    return spec;
+  };
 
   switch (mode) {
     case "technical_course":
-      return {
+      return applyCachedLiveRates({
         mode,
         label: "Technical / STEM Course Authoring",
-        primaryModel: techPrimary,
-        fallbackModel: techFallback,
+        primaryModel: techPrimary.model,
+        fallbackModel: techFallback.model,
         maxTokensCap: 8192,
         estInputUsdPer1M: 3.25,
         estOutputUsdPer1M: 16.0,
-        description: "Frontier math, physics, LaTeX derivations, and scientific code accuracy (Gemini 4 Neon).",
-      };
+        description: "Frontier math, physics, LaTeX derivations, and scientific code accuracy.",
+        isCustomOverride: techPrimary.overridden,
+      });
     case "general_course":
-      return {
+      return applyCachedLiveRates({
         mode,
         label: "General & Survey Course Authoring",
-        primaryModel: tier === "frontier" ? techPrimary : generalPrimary,
-        fallbackModel: generalFallback,
+        primaryModel: tier === "frontier" ? techPrimary.model : generalPrimary.model,
+        fallbackModel: generalFallback.model,
         maxTokensCap: 6144,
         estInputUsdPer1M: tier === "frontier" ? 3.25 : 0.4,
         estOutputUsdPer1M: tier === "frontier" ? 16.0 : 2.75,
         description: "Fast, structured curriculum synthesis with verified open resources.",
-      };
+        isCustomOverride: tier === "frontier" ? techPrimary.overridden : generalPrimary.overridden,
+      });
     case "code_translate":
-      return {
+      return applyCachedLiveRates({
         mode,
         label: "Scientific Code Translation (Python ↔ MATLAB / Mathematica)",
-        primaryModel: tier === "frontier" ? tutorFrontier : codePrimary,
-        fallbackModel: codeFallback,
+        primaryModel: tier === "frontier" ? tutorFrontier.model : codePrimary.model,
+        fallbackModel: codeFallback.model,
         maxTokensCap: 3200,
         estInputUsdPer1M: tier === "frontier" ? 3.25 : 0.4,
         estOutputUsdPer1M: tier === "frontier" ? 16.0 : 2.75,
         description: "Idiomatic scientific code conversion preserving units, boundary conditions, and plotting.",
-      };
+        isCustomOverride: tier === "frontier" ? tutorFrontier.overridden : codePrimary.overridden,
+      });
     case "quiz_distill":
-      return {
+      return applyCachedLiveRates({
         mode,
         label: "Quizzes & 3D Map Distillation",
-        primaryModel: quizPrimary,
-        fallbackModel: generalPrimary,
+        primaryModel: quizPrimary.model,
+        fallbackModel: generalPrimary.model,
         maxTokensCap: 1600,
         estInputUsdPer1M: 0.15,
         estOutputUsdPer1M: 0.5,
         description: "Ultra-low-cost active recall generation and knowledge ledger extraction.",
-      };
+        isCustomOverride: quizPrimary.overridden,
+      });
     case "tutor_socratic":
     case "tutor_feynman":
     case "tutor_direct":
     default: {
-      const model =
-        tier === "economy" ? tutorEconomy : tier === "frontier" ? tutorFrontier : tutorBalanced;
+      // Allow independent admin overrides for Socratic / Feynman / Direct in balanced tier
+      const modeSpecificKey: keyof PlatformCreditModelOverrides =
+        mode === "tutor_socratic"
+          ? "tutor_socratic"
+          : mode === "tutor_feynman"
+            ? "tutor_feynman"
+            : "tutor_direct";
+      const modeOverride = ov[modeSpecificKey]?.trim() ||
+        (mode === "tutor_socratic"
+          ? process.env.OPENROUTER_MODEL_TUTOR_SOCRATIC?.trim()
+          : mode === "tutor_feynman"
+            ? process.env.OPENROUTER_MODEL_TUTOR_FEYNMAN?.trim()
+            : process.env.OPENROUTER_MODEL_TUTOR_DIRECT?.trim());
+
+      const chosen =
+        tier === "economy"
+          ? tutorEconomy
+          : tier === "frontier"
+            ? tutorFrontier
+            : modeOverride
+              ? { model: modeOverride, overridden: true }
+              : tutorBalanced;
+
       const inRate = tier === "economy" ? 0.15 : tier === "frontier" ? 3.25 : 0.4;
       const outRate = tier === "economy" ? 0.5 : tier === "frontier" ? 16.0 : 2.75;
-      return {
+      return applyCachedLiveRates({
         mode,
         label:
           mode === "tutor_socratic"
@@ -189,15 +506,76 @@ export function resolveModeModelSpec(
             : mode === "tutor_feynman"
             ? "Feynman Teach-Back Student"
             : "Direct Q&A Tutor",
-        primaryModel: model,
-        fallbackModel: tutorBalanced,
+        primaryModel: chosen.model,
+        fallbackModel: tutorBalanced.model,
         maxTokensCap: 1400,
         estInputUsdPer1M: inRate,
         estOutputUsdPer1M: outRate,
         description: "Low-latency interactive tutoring with Socratic questioning or Feynman gap detection.",
-      };
+        isCustomOverride: chosen.overridden,
+      });
     }
   }
+}
+
+/**
+ * Resolve live real-time rates for pre-call reserve + circuit breaker.
+ * Fetches OpenRouter's live model catalog (15-min TTL) so dynamic upstream price
+ * increases immediately flow into pre-call reserve and retail billing.
+ */
+export async function resolveLiveDynamicModeSpec(
+  mode: CreditInferenceMode,
+  tier: CreditTierPreference = "balanced",
+): Promise<{
+  spec: ModeModelSpec;
+  reserveSpec: ModeModelSpec;
+  livePricingUsed: boolean;
+}> {
+  await ensurePlatformCreditConfigLoaded();
+  const baseSpec = resolveModeModelSpec(mode, tier);
+  const [livePrimary, liveFallback] = await Promise.all([
+    getLiveOpenRouterModelPricing(baseSpec.primaryModel),
+    getLiveOpenRouterModelPricing(baseSpec.fallbackModel),
+  ]);
+
+  if (livePrimary || liveFallback) {
+    const worstIn = Math.max(livePrimary?.promptUsdPer1M ?? 0, liveFallback?.promptUsdPer1M ?? 0);
+    const worstOut = Math.max(livePrimary?.completionUsdPer1M ?? 0, liveFallback?.completionUsdPer1M ?? 0);
+    const settledSpec: ModeModelSpec = {
+      ...baseSpec,
+      estInputUsdPer1M: worstIn > 0 ? worstIn : baseSpec.estInputUsdPer1M,
+      estOutputUsdPer1M: worstOut > 0 ? worstOut : baseSpec.estOutputUsdPer1M,
+    };
+    const reserveSpec: ModeModelSpec = {
+      ...settledSpec,
+      // Apply 15% volatility headroom on pre-call reserve; never drop below conservative default for built-in slugs
+      estInputUsdPer1M: Math.max(
+        settledSpec.estInputUsdPer1M * RESERVE_VOLATILITY_BUFFER,
+        baseSpec.isCustomOverride ? 0 : baseSpec.estInputUsdPer1M,
+      ),
+      estOutputUsdPer1M: Math.max(
+        settledSpec.estOutputUsdPer1M * RESERVE_VOLATILITY_BUFFER,
+        baseSpec.isCustomOverride ? 0 : baseSpec.estOutputUsdPer1M,
+      ),
+    };
+    return { spec: settledSpec, reserveSpec, livePricingUsed: true };
+  }
+
+  // Live catalog unavailable: if admin configured a custom model slug, use a high safety reserve floor
+  // so we never under-reserve on an expensive model when OpenRouter's models endpoint is unreachable.
+  const reserveSpec: ModeModelSpec = baseSpec.isCustomOverride
+    ? {
+        ...baseSpec,
+        estInputUsdPer1M: Math.max(baseSpec.estInputUsdPer1M, UNKNOWN_OVERRIDE_INPUT_USD_PER_1M),
+        estOutputUsdPer1M: Math.max(baseSpec.estOutputUsdPer1M, UNKNOWN_OVERRIDE_OUTPUT_USD_PER_1M),
+      }
+    : {
+        ...baseSpec,
+        estInputUsdPer1M: baseSpec.estInputUsdPer1M * RESERVE_VOLATILITY_BUFFER,
+        estOutputUsdPer1M: baseSpec.estOutputUsdPer1M * RESERVE_VOLATILITY_BUFFER,
+      };
+
+  return { spec: baseSpec, reserveSpec, livePricingUsed: false };
 }
 
 export function getPublicModeRoutingTable(tier: CreditTierPreference = "balanced") {
@@ -668,11 +1046,26 @@ export async function executeCreditBackedChat(params: {
   }
 
   const summary = await getUserCreditSummary(params.userId);
-  const spec = resolveModeModelSpec(params.mode, summary.creditTierPreference);
+  const { spec, reserveSpec } = await resolveLiveDynamicModeSpec(params.mode, summary.creditTierPreference);
   const markup = getCreditsMarkupMultiplier();
+  const maxSingleCallRawUsd = getMaxSingleCallRawUsd();
   const cappedMaxTokens = Math.min(params.options?.maxTokens || spec.maxTokensCap, spec.maxTokensCap);
   const estPromptTok = estimatePromptTokens(params.messages);
-  const reserveMicros = computeReservationMicros(estPromptTok, cappedMaxTokens, spec, markup);
+
+  // Single-call raw cost circuit breaker: blocks sudden upstream price spikes before spending a cent
+  const worstCaseRawUsd =
+    (estPromptTok / 1_000_000) * reserveSpec.estInputUsdPer1M +
+    (cappedMaxTokens / 1_000_000) * reserveSpec.estOutputUsdPer1M;
+  if (worstCaseRawUsd > maxSingleCallRawUsd) {
+    console.error(
+      `[Credits Regulator] Circuit breaker tripped for mode=${params.mode} model=${spec.primaryModel}: worstCaseRawUsd=$${worstCaseRawUsd.toFixed(4)} > cap=$${maxSingleCallRawUsd.toFixed(2)}`,
+    );
+    throw new Error(
+      `CREDITS_PRICE_GUARD: Estimated upstream cost for ${spec.primaryModel} ($${worstCaseRawUsd.toFixed(3)}) exceeds the platform safety cap ($${maxSingleCallRawUsd.toFixed(2)}). Please try again or switch model tier.`,
+    );
+  }
+
+  const reserveMicros = computeReservationMicros(estPromptTok, cappedMaxTokens, reserveSpec, markup);
 
   const reserved = await reserveCreditsAtomic(params.userId, reserveMicros);
   if (!reserved) {
@@ -730,6 +1123,12 @@ export async function executeCreditBackedChat(params: {
     spec,
     markup,
   });
+
+  if (retailCostMicros > reserveMicros) {
+    console.warn(
+      `[Credits Regulator] Actual retail cost (${retailCostMicros} micros) exceeded reserve (${reserveMicros} micros) for model=${result.modelUsed}; settling remainder from user balance.`,
+    );
+  }
 
   const settled = await settleReservationAtomic({
     userId: params.userId,

@@ -14,6 +14,8 @@ import {
   verifyStripeWebhookSignature,
   checkAndRecordCreditRateLimit,
   estimatePromptTokens,
+  getCreditsMarkupMultiplier,
+  getMaxSingleCallRawUsd,
 } from "../server/credits-router";
 import { inferDomainVolatility, isTechnicalStemSubject, CURRENT_GENERATOR_VERSION } from "../shared/provenance";
 
@@ -24,7 +26,11 @@ assert.ok(techSpec.maxTokensCap <= 8192, "maxTokensCap bounded");
 
 const tutorEcon = resolveModeModelSpec("tutor_socratic", "economy");
 const tutorFrontier = resolveModeModelSpec("tutor_socratic", "frontier");
+const tutorFeynman = resolveModeModelSpec("tutor_feynman", "balanced");
 assert.notEqual(tutorEcon.primaryModel, tutorFrontier.primaryModel, "economy vs frontier tutor models differ");
+assert.equal(tutorFeynman.mode, "tutor_feynman", "feynman mode spec resolves cleanly");
+assert.ok(getCreditsMarkupMultiplier() >= 1.35, "markup hard profit floor >= 1.35x");
+assert.ok(getMaxSingleCallRawUsd() >= 0.05 && getMaxSingleCallRawUsd() <= 5.0, "single-call circuit breaker bounded");
 
 // 2. Cost accounting invariants (zero-loss markup & non-negative integer micros)
 const estTokens = estimatePromptTokens([{ role: "user", content: "Explain Maxwell's equations in birefringent waveguides." }]);

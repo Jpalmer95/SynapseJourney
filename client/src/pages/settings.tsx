@@ -1,6 +1,6 @@
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { motion } from "framer-motion";
-import { Settings as SettingsIcon, Brain, Calculator, Code, Beaker, Check, X, User, GraduationCap, Sparkles, Key, Server, Zap, RotateCcw, Loader2, Rss, Plus, Trash2, Star, Edit2, Gift, Trophy, ShoppingCart, ExternalLink, Heart, Copy, Coffee, Wallet, Volume2, Mic, Upload, Cloud, PlugZap } from "lucide-react";
+import { Settings as SettingsIcon, Brain, Calculator, Code, Beaker, Check, X, User, GraduationCap, Sparkles, Key, Server, Zap, RotateCcw, Loader2, Rss, Plus, Trash2, Star, Edit2, Gift, Trophy, ShoppingCart, ExternalLink, Heart, Copy, Coffee, Wallet, Volume2, Mic, Upload, Cloud, PlugZap, ChevronDown, ChevronUp, SlidersHorizontal } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
@@ -15,6 +15,8 @@ import { Slider } from "@/components/ui/slider";
 import { AppLayout } from "@/components/app-layout";
 import { PasskeySettings } from "@/components/passkey-settings";
 import { CreditsWalletCard } from "@/components/credits-wallet-card";
+import { AdminCreditsConfigCard } from "@/components/admin-credits-config-card";
+import { ModelCombobox } from "@/components/model-combobox";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useState, useEffect, useRef } from "react";
 import { useToast } from "@/hooks/use-toast";
@@ -80,6 +82,7 @@ const colorMap: Record<string, string> = {
 };
 
 const providerNames: Record<string, string> = {
+  synapse_credits: "Synapse Prepaid Credits",
   xai_oauth: "xAI Grok Subscription (OAuth)",
   nous_oauth: "Nous Portal Subscription (OAuth)",
   openai_codex: "OpenAI ChatGPT Subscription (Codex)",
@@ -595,7 +598,7 @@ function BringYourOwnSubscriptionSection({
       {/* Optional Model Override when an OAuth Subscription is active */}
       {activeOAuthCatalog && (
         <div className="p-3 rounded-lg border bg-background/90 space-y-2" data-testid="oauth-active-model-config">
-          <Label htmlFor="oauth-model-override" className="text-xs flex items-center justify-between">
+          <Label htmlFor="oauth-model-override" className="text-xs flex items-center justify-between gap-2 flex-wrap">
             <span>
               Active Subscription: <strong>{activeOAuthCatalog.name}</strong> — Model (optional)
             </span>
@@ -603,17 +606,19 @@ function BringYourOwnSubscriptionSection({
               Default: <code>{activeOAuthCatalog.defaultModel}</code>
             </span>
           </Label>
-          <div className="flex items-center gap-2">
-            <Input
+          <div className="flex items-start gap-2">
+            <ModelCombobox
               id="oauth-model-override"
-              placeholder={activeOAuthCatalog.defaultModel}
+              provider={activeOAuthCatalog.id}
               value={preferredModel || ""}
-              onChange={(e) => onChangeModel(e.target.value)}
-              className="h-8 text-xs"
+              onChange={(val) => onChangeModel(val)}
+              placeholder={activeOAuthCatalog.defaultModel}
+              compact
+              className="flex-1 min-w-0"
               data-testid="input-oauth-model"
             />
             {hasChanges && (
-              <Button onClick={onSaveProfile} disabled={isSavingProfile} size="sm" className="h-8 text-xs">
+              <Button onClick={onSaveProfile} disabled={isSavingProfile} size="sm" className="h-8 text-xs shrink-0">
                 Save Model
               </Button>
             )}
@@ -881,6 +886,47 @@ export default function SettingsPage() {
 
   const [localProfile, setLocalProfile] = useState<UserProfile>({});
   const [hasChanges, setHasChanges] = useState(false);
+  const [showAdditionalCompute, setShowAdditionalCompute] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    const params = new URLSearchParams(window.location.search);
+    return Boolean(params.get("oauth_connected") || params.get("oauth_error"));
+  });
+  const additionalComputeRef = useRef<HTMLDivElement>(null);
+
+  const { data: oauthSummary } = useQuery<{
+    statuses: Record<string, OAuthProviderStatus>;
+    openRouterConnected: boolean;
+  }>({
+    queryKey: ["/api/oauth/providers"],
+  });
+
+  const connectedOAuthCount =
+    Object.values(oauthSummary?.statuses || {}).filter((s) => s?.connected).length +
+    (oauthSummary?.openRouterConnected ? 1 : 0);
+
+  const hasCustomByocConfigured = Boolean(
+    connectedOAuthCount > 0 ||
+      localProfile.xaiKey ||
+      localProfile.geminiKey ||
+      localProfile.anthropicKey ||
+      localProfile.openRouterKey ||
+      localProfile.huggingFaceToken ||
+      localProfile.ollamaUrl ||
+      localProfile.lmStudioUrl ||
+      localProfile.customOpenaiUrl,
+  );
+
+  const modelComboboxCredentials = {
+    huggingFaceToken: localProfile.huggingFaceToken,
+    ollamaUrl: localProfile.ollamaUrl,
+    lmStudioUrl: localProfile.lmStudioUrl,
+    customOpenaiUrl: localProfile.customOpenaiUrl,
+    customOpenaiKey: localProfile.customOpenaiKey,
+    openRouterKey: localProfile.openRouterKey,
+    xaiKey: localProfile.xaiKey,
+    geminiKey: localProfile.geminiKey,
+    anthropicKey: localProfile.anthropicKey,
+  };
 
   const { data: ttsSettings, isLoading: ttsLoading } = useQuery<{ voicePreset: string; hasReferenceAudio: boolean; playbackSpeed: number; qwenMode?: string; qwenStyleInstruction?: string | null; qwenVoiceDescription?: string | null; refText?: string | null }>({
     queryKey: ["/api/tts/settings"],
@@ -1599,34 +1645,86 @@ export default function SettingsPage() {
             </Card>
           </motion.div>
 
-          {/* Optional Prepaid Credits Wallet (Zero-Setup Alternative to BYOC/BYOS) */}
+          {/* 1. Primary Option: Synapse Prepaid Credits Wallet (Zero-Setup Pay-As-You-Go) */}
           <motion.div
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.14 }}
-            className="mb-6"
+            className="mb-4"
           >
-            <CreditsWalletCard />
+            <CreditsWalletCard
+              activeProvider={localProfile.preferredAiProvider}
+              activeProviderLabel={
+                localProfile.preferredAiProvider
+                  ? providerNames[localProfile.preferredAiProvider] || localProfile.preferredAiProvider
+                  : undefined
+              }
+              hasCustomByocConfigured={hasCustomByocConfigured}
+              isSwitchingProvider={profileMutation.isPending}
+              onUseCredits={() => {
+                updateLocalProfile({ preferredAiProvider: "synapse_credits" });
+                profileMutation.mutate({ ...localProfile, preferredAiProvider: "synapse_credits" });
+              }}
+              onOpenAdditionalConfig={() => {
+                setShowAdditionalCompute(true);
+                window.setTimeout(() => {
+                  additionalComputeRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                }, 60);
+              }}
+            />
           </motion.div>
 
-          {/* AI Provider Section */}
+          {/* 2. Expandable Additional Configurations: BYOS (OAuth Subscriptions) & BYOC (API Keys / Local Inference) */}
           <motion.div
+            ref={additionalComputeRef}
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.15 }}
-            className="mb-6"
+            className="mb-4"
           >
-            <Card>
-              <CardHeader>
-                <div className="flex items-center gap-2">
-                  <Sparkles className="h-5 w-5 text-primary" />
-                  <CardTitle>AI Compute &amp; Subscriptions (BYOC / BYOS)</CardTitle>
-                </div>
-                <CardDescription>
-                  Connect an AI subscription you already pay for (SuperGrok, Nous Portal, ChatGPT Plus/Pro Codex, MiniMax, OpenRouter) or provide your own API key / local model to power custom courses, quizzes, and AI tutoring. Prebuilt courses are always free.
-                </CardDescription>
+            <Card data-testid="card-additional-compute-configs">
+              <CardHeader className={showAdditionalCompute ? "pb-4" : "py-4"}>
+                <button
+                  type="button"
+                  onClick={() => setShowAdditionalCompute((v) => !v)}
+                  className="w-full flex items-center justify-between gap-3 text-left"
+                  data-testid="btn-toggle-additional-compute"
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <SlidersHorizontal className="h-4 w-4 text-primary shrink-0" />
+                      <CardTitle className="text-base">
+                        Additional Configurations — Bring Your Own AI (BYOC / BYOS)
+                      </CardTitle>
+                      {hasCustomByocConfigured ? (
+                        <Badge variant="outline" className="text-[10px] border-green-500/40 text-green-600 dark:text-green-400">
+                          {localProfile.preferredAiProvider && localProfile.preferredAiProvider !== "synapse_credits" && localProfile.preferredAiProvider !== "openai"
+                            ? `Active: ${providerNames[localProfile.preferredAiProvider] || localProfile.preferredAiProvider}`
+                            : `${connectedOAuthCount > 0 ? `${connectedOAuthCount} subscription(s)` : "Custom key/server"} configured`}
+                        </Badge>
+                      ) : (
+                        <Badge variant="secondary" className="text-[10px]">
+                          Optional · $0 Platform Cost
+                        </Badge>
+                      )}
+                    </div>
+                    <CardDescription className="text-xs">
+                      Connect a paid AI subscription you already own (SuperGrok, Nous Portal, ChatGPT Codex, MiniMax, OpenRouter) or bring your own API key / local model (Ollama, LM Studio, vLLM, Gemini free tier).
+                    </CardDescription>
+                  </div>
+                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground shrink-0">
+                    <span className="hidden sm:inline">{showAdditionalCompute ? "Hide" : "Configure"}</span>
+                    {showAdditionalCompute ? (
+                      <ChevronUp className="h-4 w-4" />
+                    ) : (
+                      <ChevronDown className="h-4 w-4" />
+                    )}
+                  </div>
+                </button>
               </CardHeader>
-              <CardContent className="space-y-6">
+
+              {showAdditionalCompute && (
+              <CardContent className="space-y-6 pt-0">
                 {/* Bring Your Own Subscription (OAuth Device Code & PKCE) */}
                 <BringYourOwnSubscriptionSection
                   preferredAiProvider={localProfile.preferredAiProvider}
@@ -1643,7 +1741,7 @@ export default function SettingsPage() {
 
                 {/* AI Provider Selection (API Keys & Local Servers) */}
                 <div className="space-y-2">
-                  <Label>Or Select an API Key / Local Server Provider (BYOK)</Label>
+                  <Label>Or Select an API Key / Local Server Provider (BYOK / Local)</Label>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                     <Button
                       variant={localProfile.preferredAiProvider === "xai" ? "default" : "outline"}
@@ -1768,12 +1866,15 @@ export default function SettingsPage() {
                       data-testid="input-xai-key"
                     />
                     <div className="space-y-2 mt-3">
-                      <Label htmlFor="xai-model">Model (optional)</Label>
-                      <Input
+                      <Label htmlFor="xai-model">Model (search verified or enter custom)</Label>
+                      <ModelCombobox
                         id="xai-model"
+                        provider="xai"
                         placeholder="grok-3-mini"
                         value={localProfile.preferredModel || ""}
-                        onChange={(e) => updateLocalProfile({ preferredModel: e.target.value })}
+                        onChange={(preferredModel) => updateLocalProfile({ preferredModel })}
+                        credentials={modelComboboxCredentials}
+                        data-testid="input-xai-model"
                       />
                     </div>
                     {hasChanges && (
@@ -1800,12 +1901,15 @@ export default function SettingsPage() {
                       data-testid="input-gemini-key"
                     />
                     <div className="space-y-2 mt-3">
-                      <Label htmlFor="gemini-model">Model (optional)</Label>
-                      <Input
+                      <Label htmlFor="gemini-model">Model (search verified or enter custom)</Label>
+                      <ModelCombobox
                         id="gemini-model"
+                        provider="gemini"
                         placeholder="gemini-2.5-flash"
                         value={localProfile.preferredModel || ""}
-                        onChange={(e) => updateLocalProfile({ preferredModel: e.target.value })}
+                        onChange={(preferredModel) => updateLocalProfile({ preferredModel })}
+                        credentials={modelComboboxCredentials}
+                        data-testid="input-gemini-model"
                       />
                     </div>
                     {hasChanges && (
@@ -1832,12 +1936,15 @@ export default function SettingsPage() {
                       data-testid="input-anthropic-key"
                     />
                     <div className="space-y-2 mt-3">
-                      <Label htmlFor="anthropic-model">Model (optional)</Label>
-                      <Input
+                      <Label htmlFor="anthropic-model">Model (search verified or enter custom)</Label>
+                      <ModelCombobox
                         id="anthropic-model"
+                        provider="anthropic"
                         placeholder="claude-sonnet-4-20250514"
                         value={localProfile.preferredModel || ""}
-                        onChange={(e) => updateLocalProfile({ preferredModel: e.target.value })}
+                        onChange={(preferredModel) => updateLocalProfile({ preferredModel })}
+                        credentials={modelComboboxCredentials}
+                        data-testid="input-anthropic-model"
                       />
                     </div>
                     {hasChanges && (
@@ -1878,12 +1985,14 @@ export default function SettingsPage() {
                       </a>
                     </p>
                     <div className="space-y-2 mt-3">
-                      <Label htmlFor="hf-model">Model (optional)</Label>
-                      <Input
+                      <Label htmlFor="hf-model">Model (search curated or enter custom)</Label>
+                      <ModelCombobox
                         id="hf-model"
+                        provider="huggingface"
                         placeholder="meta-llama/Llama-3.3-70B-Instruct"
                         value={localProfile.preferredModel || ""}
-                        onChange={(e) => updateLocalProfile({ preferredModel: e.target.value })}
+                        onChange={(preferredModel) => updateLocalProfile({ preferredModel })}
+                        credentials={modelComboboxCredentials}
                         data-testid="input-hf-model"
                       />
                     </div>
@@ -1916,15 +2025,17 @@ export default function SettingsPage() {
                       data-testid="input-ollama-url"
                     />
                     <p className="text-xs text-muted-foreground">
-                      Run Ollama locally and enter your server URL
+                      Run Ollama locally and enter your server URL — click Models below to detect installed tags automatically.
                     </p>
                     <div className="space-y-2 mt-3">
-                      <Label htmlFor="ollama-model">Model Name</Label>
-                      <Input
+                      <Label htmlFor="ollama-model">Model Name (detect local or enter custom)</Label>
+                      <ModelCombobox
                         id="ollama-model"
+                        provider="ollama"
                         placeholder="llama3.2"
                         value={localProfile.preferredModel || ""}
-                        onChange={(e) => updateLocalProfile({ preferredModel: e.target.value })}
+                        onChange={(preferredModel) => updateLocalProfile({ preferredModel })}
+                        credentials={modelComboboxCredentials}
                         data-testid="input-ollama-model"
                       />
                     </div>
@@ -1960,16 +2071,18 @@ export default function SettingsPage() {
                       In LM Studio: load a model, open the <strong>Developer / Local Server</strong> tab, click <strong>Start Server</strong>, then paste the URL here (default http://localhost:1234/v1). Fully offline — your keys never leave your machine.
                     </p>
                     <div className="space-y-2 mt-3">
-                      <Label htmlFor="lmstudio-model">Model identifier (optional)</Label>
-                      <Input
+                      <Label htmlFor="lmstudio-model">Model identifier (detect loaded or enter custom)</Label>
+                      <ModelCombobox
                         id="lmstudio-model"
+                        provider="lmstudio"
                         placeholder="leave blank to use the loaded model"
                         value={localProfile.preferredModel || ""}
-                        onChange={(e) => updateLocalProfile({ preferredModel: e.target.value })}
+                        onChange={(preferredModel) => updateLocalProfile({ preferredModel })}
+                        credentials={modelComboboxCredentials}
                         data-testid="input-lmstudio-model"
                       />
                       <p className="text-xs text-muted-foreground">
-                        Usually leave blank — LM Studio serves whichever model is loaded. If you run multiple models, copy the identifier from the server tab (e.g. qwen2.5-14b-instruct).
+                        Usually leave blank — LM Studio serves whichever model is loaded, or click Models to list loaded identifiers.
                       </p>
                     </div>
                     {hasChanges && (
@@ -2015,12 +2128,14 @@ export default function SettingsPage() {
                       />
                     </div>
                     <div className="space-y-2 mt-3">
-                      <Label htmlFor="custom-openai-model">Model name (optional)</Label>
-                      <Input
+                      <Label htmlFor="custom-openai-model">Model name (query /models or enter custom)</Label>
+                      <ModelCombobox
                         id="custom-openai-model"
+                        provider="custom_openai"
                         placeholder="e.g. llama-3.1-8b or whatever your server expects"
                         value={localProfile.preferredModel || ""}
-                        onChange={(e) => updateLocalProfile({ preferredModel: e.target.value })}
+                        onChange={(preferredModel) => updateLocalProfile({ preferredModel })}
+                        credentials={modelComboboxCredentials}
                         data-testid="input-custom-openai-model"
                       />
                     </div>
@@ -2065,16 +2180,18 @@ export default function SettingsPage() {
                       </a>
                     </p>
                     <div className="space-y-2 mt-3">
-                      <Label htmlFor="openrouter-model">Model (optional)</Label>
-                      <Input
+                      <Label htmlFor="openrouter-model">Model (search 200+ live models or enter custom)</Label>
+                      <ModelCombobox
                         id="openrouter-model"
+                        provider="openrouter"
                         placeholder="anthropic/claude-3.5-sonnet"
                         value={localProfile.preferredModel || ""}
-                        onChange={(e) => updateLocalProfile({ preferredModel: e.target.value })}
+                        onChange={(preferredModel) => updateLocalProfile({ preferredModel })}
+                        credentials={modelComboboxCredentials}
                         data-testid="input-openrouter-model"
                       />
                       <p className="text-xs text-muted-foreground">
-                        Browse models at{" "}
+                        Full catalog at{" "}
                         <a 
                           href="https://openrouter.ai/models" 
                           target="_blank" 
@@ -2105,7 +2222,7 @@ export default function SettingsPage() {
                     <div>
                       <p className="font-medium">Test Connection</p>
                       <p className="text-xs text-muted-foreground">
-                        Verify your provider is reachable and your credentials work before you rely on it.
+                        Verify your selected compute provider is reachable and credentials work before you rely on it.
                       </p>
                     </div>
                     <Button
@@ -2156,7 +2273,18 @@ export default function SettingsPage() {
                   )}
                 </div>
               </CardContent>
+              )}
             </Card>
+          </motion.div>
+
+          {/* 3. Admin-only: Live Platform Credits Models & Profit-Margin Regulator */}
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.16 }}
+            className="mb-6"
+          >
+            <AdminCreditsConfigCard />
           </motion.div>
 
           {/* Category Preferences Section */}

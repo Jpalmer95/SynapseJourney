@@ -21,7 +21,7 @@
 import type { IStorage } from "./storage";
 import type { Topic, Pathway } from "@shared/schema";
 import { computeConceptOverlap, getPriorKnowledgeForTopic } from "./knowledge-ledger";
-import { generateByokOrPool, validateByokCredentials, type ProviderConfig } from "./ai-providers";
+import { generateByokOrPool, hasByokOrCredits, type ProviderConfig } from "./ai-providers";
 import { indexTopicToFlywheel } from "./embeddings";
 
 export type TrackType = "role_career" | "industry_frontier" | "classical_science" | "alt_degree_mba";
@@ -819,7 +819,7 @@ export async function architectMasteryRoadmap(
       ...blueprint,
       blocks: input.customBlocks,
     };
-  } else if (input.userConfig && validateByokCredentials(input.userConfig).valid) {
+  } else if (input.userConfig && (await hasByokOrCredits(input.userConfig))) {
     // When BYOC is configured, let the user's model refine/tailor the building blocks
     try {
       const catalogSummary = publishedTopics

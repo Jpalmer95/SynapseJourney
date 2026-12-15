@@ -16,6 +16,13 @@ import {
   isCreditsInferenceConfigured,
   isStripeCheckoutConfigured,
   getCreditsMarkupMultiplier,
+  getMaxSingleCallRawUsd,
+  ensurePlatformCreditConfigLoaded,
+  savePlatformCreditConfig,
+  getEnvDefaultCreditModels,
+  getOpenRouterModelCatalog,
+  getCachedOpenRouterPricing,
+  type PlatformCreditModelOverrides,
 } from "../credits-router";
 
 function resolveSafeOrigin(req: Request): string {
@@ -32,6 +39,9 @@ export function registerCreditsRoutes(app: Express) {
   // Wallet status, transparent routing table, and credit packs
   app.get("/api/credits/status", optionalAuth, async (req: any, res: Response) => {
     try {
+      await ensurePlatformCreditConfigLoaded();
+      // Warm OpenRouter pricing cache in background if cold so estimates stay real-time without slowing response
+      void getOpenRouterModelCatalog();
       const userId: string | undefined = req.user?.claims?.sub;
       const balance = userId ? await getUserCreditSummary(userId) : null;
       const transactions = userId ? await getUserCreditTransactions(userId, 25) : [];
@@ -220,6 +230,110 @@ export function registerCreditsRoutes(app: Express) {
     } catch (err: any) {
       console.error("[Credits] Admin grant error:", err);
       res.status(500).json({ error: err?.message || "Failed to grant credits" });
+    }
+  });
+
+  // Admin-only live platform model & margin regulator configuration
+  app.get("/api/credits/admin/config", isAuthenticated, async (req: any, res: Response) => {
+    try {
+      if (!isAdminEmail(req.user?.claims?.email)) {
+        return res.status(403).json({ error: "Admin access required" });
+      }
+      const [config] = await Promise.all([
+        ensurePlatformCreditConfigLoaded(true),
+        getOpenRouterModelCatalog(),
+      ]);
+      const envDefaults = getEnvDefaultCreditModels();
+      const effectiveModels: Record<string, string> = {};
+      const livePricing: Record<
+        string,
+        { promptUsdPer1M: number; completionUsdPer1M: number; contextLength: number | null; verified: boolean }
+      > = {};
+
+      for (const [key, defModel] of Object.entries(envDefaults)) {
+        const eff = (config.modelOverrides as Record<string, string | undefined>)[key]?.trim() || defModel;
+        effectiveModels[key] = eff;
+        const live = getCachedOpenRouterPricing(eff);
+        livePricing[key] = live
+          ? {
+              promptUsdPer1M: live.promptUsdPer1M,
+              completionUsdPer1M: live.completionUsdPer1M,
+              contextLength: live.contextLength,
+              verified: true,
+            }
+          : { promptUsdPer1M: 0, completionUsdPer1M: 0, contextLength: null, verified: false };
+      }
+
+      const effectiveMarkup = getCreditsMarkupMultiplier();
+      // Net cash kept on smallest pack ($5.00 - 2.9% - $0.30 = $4.555 = 91.1% of face value)
+      const smallestPackNetRatio = (5.0 - (5.0 * 0.029 + 0.3)) / 5.0;
+      const worstCaseNetMarginPct = Number(((smallestPackNetRatio - 1 / effectiveMarkup) * 100).toFixed(1));
+
+      res.json({
+        config,
+        envDefaults,
+        effectiveModels,
+        effectiveMarkupMultiplier: effectiveMarkup,
+        effectiveMaxSingleCallRawUsd: getMaxSingleCallRawUsd(),
+        minMarkupFloor: 1.35,
+        maxMarkupCeiling: 5.0,
+        worstCaseNetMarginPct,
+        livePricing,
+      });
+    } catch (err: any) {
+      console.error("[Credits] Admin config GET error:", err);
+      res.status(500).json({ error: err?.message || "Failed to load admin credit config" });
+    }
+  });
+
+  app.put("/api/credits/admin/config", isAuthenticated, async (req: any, res: Response) => {
+    try {
+      if (!isAdminEmail(req.user?.claims?.email)) {
+        return res.status(403).json({ error: "Admin access required" });
+      }
+      const optionalSlug = z.string().max(160).optional();
+      const schema = z.object({
+        modelOverrides: z
+          .object({
+            technical_course: optionalSlug,
+            technical_fallback: optionalSlug,
+            general_course: optionalSlug,
+            general_fallback: optionalSlug,
+            tutor_balanced: optionalSlug,
+            tutor_socratic: optionalSlug,
+            tutor_feynman: optionalSlug,
+            tutor_direct: optionalSlug,
+            tutor_economy: optionalSlug,
+            tutor_frontier: optionalSlug,
+            code_translate: optionalSlug,
+            code_fallback: optionalSlug,
+            quiz_distill: optionalSlug,
+          })
+          .default({}),
+        markupMultiplier: z.number().min(1.35).max(5.0).nullable().optional(),
+        maxSingleCallRawUsd: z.number().min(0.05).max(5.0).nullable().optional(),
+      });
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: "Invalid admin credit config", details: parsed.error.flatten() });
+      }
+
+      const saved = await savePlatformCreditConfig({
+        modelOverrides: parsed.data.modelOverrides as PlatformCreditModelOverrides,
+        markupMultiplier: parsed.data.markupMultiplier ?? null,
+        maxSingleCallRawUsd: parsed.data.maxSingleCallRawUsd ?? null,
+        updatedBy: String(req.user.claims.email || req.user.claims.sub),
+      });
+
+      res.json({
+        ok: true,
+        config: saved,
+        effectiveMarkupMultiplier: getCreditsMarkupMultiplier(),
+        effectiveMaxSingleCallRawUsd: getMaxSingleCallRawUsd(),
+      });
+    } catch (err: any) {
+      console.error("[Credits] Admin config PUT error:", err);
+      res.status(500).json({ error: err?.message || "Failed to save admin credit config" });
     }
   });
 }

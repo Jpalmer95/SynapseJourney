@@ -11,8 +11,10 @@ import {
   generateByokOrPool,
   providerConfigFromProfile,
   validateByokCredentials,
+  hasByokOrCredits,
   type ProviderConfig
 } from "../ai-providers";
+import { isTechnicalStemSubject } from "@shared/provenance";
 import {
   PrepaidCreditsProvider,
   hasUsableCreditBalance,
@@ -706,8 +708,8 @@ export async function predictivelyGenerateNextUnit(
     if (!content) {
       const userProfile = await storage.getUserProfile(userId);
       const userConfig = providerConfigFromProfile(userProfile);
-      if (!validateByokCredentials(userConfig).valid) {
-        // Skip predictive pre-generation when learner has no BYOC key configured
+      if (userConfig.provider === "synapse_credits" || !validateByokCredentials(userConfig).valid) {
+        // Skip silent background predictive pre-generation on Prepaid Credits or without BYOC (zero-surprise billing)
         return;
       }
       console.log(`[Predictive] Pre-generating content for unit ${nextUnit.id} "${nextUnit.title}" (${nextUnit.difficulty} ${nextUnitContext.position}/${nextUnitContext.total})`);
@@ -788,8 +790,8 @@ export async function generateCustomTopicContent(customTopicId: number, title: s
     const userProfile = userId ? await storage.getUserProfile(userId) : undefined;
     const userConfig = providerConfigFromProfile(userProfile);
 
-    if (!validateByokCredentials(userConfig).valid) {
-      console.warn(`[CustomTopic] User ${userId} has no BYOC key — marking custom topic ${customTopicId} failed`);
+    if (!(await hasByokOrCredits(userConfig))) {
+      console.warn(`[CustomTopic] User ${userId} has no BYOC key or Prepaid Credits — marking custom topic ${customTopicId} failed`);
       await storage.updateCustomTopicStatus(customTopicId, "failed");
       return;
     }
@@ -896,7 +898,7 @@ export async function batchPregenerateUnits(
     if (aiUnits.length > 0) {
       const userProfile = await storage.getUserProfile(userId);
       const userConfig = providerConfigFromProfile(userProfile);
-      if (validateByokCredentials(userConfig).valid) {
+      if (userConfig.provider !== "synapse_credits" && validateByokCredentials(userConfig).valid) {
         console.log(`[BatchPregen] ${aiUnits.length} units need AI generation for "${topic.title}"`);
         const masteredTopics = await storage.getUserMasteredTopics(userId);
         const aiContentMap = await generateBatchLessonContent(topic, aiUnits, masteredTopics, userConfig);
@@ -1416,16 +1418,16 @@ IMPORTANT: Do NOT generate quiz questions. Quizzes are generated on-demand when 
 The externalResources URLs must be real, working URLs (ocw.mit.edu, arxiv.org, khanacademy.org, youtube.com, etc).`;
 
   try {
-    if (!userConfig || !validateByokCredentials(userConfig).valid) {
-      console.log(`[BatchContent] Skipping batch content generation for "${topic.title}" — BYOC key required`);
+    if (!userConfig || !(await hasByokOrCredits(userConfig))) {
+      console.log(`[BatchContent] Skipping batch content generation for "${topic.title}" — BYOC key or Prepaid Credits required`);
       return new Map();
     }
-    console.log(`[BatchContent] Generating batch content for ${unitsList.length} units of topic "${topic.title}" via BYOC`);
-    
+    console.log(`[BatchContent] Generating batch content for ${unitsList.length} units of topic "${topic.title}"`);
+    const batchCreditMode = isTechnicalStemSubject(`${topic.title} ${topic.description}`) ? "technical_course" : "general_course";
     const { content } = await generateByokOrPool(
       [{ role: "user", content: prompt }],
       userConfig,
-      { responseFormat: "json", temperature: 0.7 }
+      { responseFormat: "json", temperature: 0.7, creditMode: batchCreditMode, creditDescription: `Batch lessons: ${topic.title.slice(0, 70)}` }
     );
 
     const fenceMatch = content.match(/```(?:json)?\s*([\s\S]*?)```/);
@@ -1609,13 +1611,21 @@ ${masteredTopics.length > 0 ? "Include 1-2 cross-links to mastered topics if rel
 The externalResources URLs must be real, specific, and working (ocw.mit.edu, arxiv.org, khanacademy.org, youtube.com, grokipedia.com, etc). Do not invent URLs.`;
 
   try {
-    if (!userConfig || !validateByokCredentials(userConfig).valid) {
-      throw new Error("BYOC_REQUIRED: Connect an AI key in Settings or upload content via Hermes Agent.");
+    if (!userConfig || !(await hasByokOrCredits(userConfig))) {
+      throw new Error("BYOC_REQUIRED: Top up Prepaid Credits or connect an AI provider in Settings, or upload content via Hermes Agent.");
     }
+    const lessonCreditMode = isTechnicalStemSubject(`${topic.title} ${categoryName || ""} ${unit.title}`)
+      ? "technical_course"
+      : "general_course";
     const { content } = await generateByokOrPool(
       [{ role: "user", content: prompt }],
       userConfig,
-      { responseFormat: "json", temperature: 0.7 }
+      {
+        responseFormat: "json",
+        temperature: 0.7,
+        creditMode: lessonCreditMode,
+        creditDescription: `Lesson: ${unit.title.slice(0, 80)}`,
+      }
     );
 
     const fenceMatch = content.match(/```(?:json)?\s*([\s\S]*?)```/);
@@ -1636,7 +1646,7 @@ The externalResources URLs must be real, specific, and working (ocw.mit.edu, arx
             const { content: alt } = await generateByokOrPool(
               [{ role: "user", content: retryPrompt }],
               userConfig,
-              { responseFormat: "json", temperature: 0.5 }
+              { responseFormat: "json", temperature: 0.5, creditMode: "quiz_distill", creditDescription: "External resource link refresh" }
             );
             const altFence = alt.match(/```(?:json)?\s*([\s\S]*?)```/);
             const altParsed = JSON.parse(altFence ? altFence[1].trim() : (alt || "[]"));
@@ -1725,13 +1735,18 @@ CRITICAL QUIZ RULES:
 - Questions should test understanding of THIS specific lesson's content, not generic knowledge`;
 
   try {
-    if (!userConfig || !validateByokCredentials(userConfig).valid) {
-      throw new Error("BYOC_REQUIRED: Add an AI key in Settings to generate on-demand quizzes.");
+    if (!userConfig || !(await hasByokOrCredits(userConfig))) {
+      throw new Error("BYOC_REQUIRED: Top up Prepaid Credits or connect an AI provider in Settings to generate on-demand quizzes.");
     }
     const { content } = await generateByokOrPool(
       [{ role: "user", content: prompt }],
       userConfig,
-      { responseFormat: "json", temperature: 0.7 }
+      {
+        responseFormat: "json",
+        temperature: 0.7,
+        creditMode: "quiz_distill",
+        creditDescription: `Quiz: ${unit.title.slice(0, 80)}`,
+      }
     );
 
     const fenceMatch = content.match(/```(?:json)?\s*([\s\S]*?)```/);
@@ -1909,13 +1924,21 @@ Requirements:
 
 
   try {
-    if (!userConfig || !validateByokCredentials(userConfig).valid) {
-      throw new Error("BYOC_REQUIRED: Connect an AI key in Settings or upload content via Hermes Agent.");
+    if (!userConfig || !(await hasByokOrCredits(userConfig))) {
+      throw new Error("BYOC_REQUIRED: Top up Prepaid Credits or connect an AI provider in Settings, or upload content via Hermes Agent.");
     }
+    const nextGenCreditMode = isTechnicalStemSubject(`${topic.title} ${categoryName || ""} ${unit.title}`)
+      ? "technical_course"
+      : "general_course";
     const { content } = await generateByokOrPool(
       [{ role: "user", content: prompt }],
       userConfig,
-      { responseFormat: "json", temperature: 0.8 }
+      {
+        responseFormat: "json",
+        temperature: 0.8,
+        creditMode: nextGenCreditMode,
+        creditDescription: `Frontier unit: ${unit.title.slice(0, 80)}`,
+      }
     );
 
     const fenceMatch = content.match(/```(?:json)?\s*([\s\S]*?)```/);

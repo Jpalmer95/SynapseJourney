@@ -19,6 +19,7 @@
 
 import { generateCourseContent, generateByokOrPool, type ProviderConfig } from "./ai-providers";
 import { classifyTopicByKeywords } from "./routes/ai";
+import { isTechnicalStemSubject } from "@shared/provenance";
 import {
   ARCHETYPES,
   archetypePlannerBlock,
@@ -345,10 +346,19 @@ export async function planCourseWithAI(
         "or author this course with Hermes Agent and upload via Personal Access Token."
       );
     }
+    const creditMode = isTechnicalStemSubject(`${topicTitle} ${topicDescription}`)
+      ? "technical_course"
+      : "general_course";
     const result = await generateByokOrPool(
       [{ role: "user", content: prompt }],
       options.userConfig,
-      { responseFormat: "json", temperature: 0.7, maxTokens: 2048 }
+      {
+        responseFormat: "json",
+        temperature: 0.7,
+        maxTokens: 2048,
+        creditMode,
+        creditDescription: `Course outline: ${topicTitle.slice(0, 80)}`,
+      }
     );
     content = result.content || "{}";
     console.log(`[CoursePlanner] plan via ${result.source}/${result.provider} for "${topicTitle}"`);
@@ -612,10 +622,19 @@ export async function planFusionCourse(
     .replace("{technicalLevel}", technicalLevel);
 
   const { generateByokOrPool } = await import("./ai-providers");
+  const fusionCreditMode = isTechnicalStemSubject(inputNames.join(" "))
+    ? "technical_course"
+    : "general_course";
   const result = await generateByokOrPool(
     [{ role: "user", content: prompt }],
     options.userConfig,
-    { responseFormat: "json", temperature: 0.8, maxTokens: 4096 }
+    {
+      responseFormat: "json",
+      temperature: 0.8,
+      maxTokens: 4096,
+      creditMode: fusionCreditMode,
+      creditDescription: `Cross-domain fusion: ${inputNames.slice(0, 3).join(" × ").slice(0, 80)}`,
+    }
   );
 
   const parsed = JSON.parse(stripCodeFences(result.content || "{}"));

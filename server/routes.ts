@@ -5,7 +5,7 @@ import { storage } from "./storage";
 import { setupAuth, registerAuthRoutes, isAuthenticated, optionalAuth } from "./replit_integrations/auth";
 import { authStorage } from "./replit_integrations/auth/storage";
 import { registerChatRoutes } from "./replit_integrations/chat";
-import { generateCourseContent, generateByokOrPool, validateByokCredentials, type ProviderConfig, testByokConnection, providerConfigFromProfile } from "./ai-providers";
+import { generateCourseContent, generateByokOrPool, validateByokCredentials, hasByokOrCredits, type ProviderConfig, testByokConnection, discoverProviderModels, providerConfigFromProfile } from "./ai-providers";
 import { DEFAULT_CATEGORIES, DEFAULT_PATHWAYS, DEFAULT_TOPICS, DEFAULT_KNOWLEDGE_CARDS, DEFAULT_PATHWAY_TOPICS, DEFAULT_ACHIEVEMENTS, DEFAULT_TOPIC_CONNECTIONS } from "./seed-data";
 import { SEED_LESSON_CONTENT } from "./seed-lesson-content";
 import { insertOpenScienceIdeaSchema, insertOpenScienceCommentSchema } from "@shared/schema";
@@ -130,7 +130,7 @@ export async function registerRoutes(
           const profile = await storage.getUserProfile(userId);
           const userConfig = providerConfigFromProfile(profile);
           let content = '{"levels":[]}';
-          if (validateByokCredentials(userConfig).valid) {
+          if (await hasByokOrCredits(userConfig)) {
             const resByok = await generateByokOrPool(
               [
                 {
@@ -151,7 +151,7 @@ Make the progression natural from fundamentals to advanced concepts.`,
                 },
               ],
               userConfig,
-              { responseFormat: "json", maxTokens: 2048 }
+              { responseFormat: "json", maxTokens: 2048, creditMode: "general_course", creditDescription: `Roadmap: ${topic.title.slice(0, 80)}` }
             );
             content = resByok.content || '{"levels":[]}';
           } else {
@@ -725,11 +725,11 @@ Make the progression natural from fundamentals to advanced concepts.`,
       if (!content) {
         const profile = await storage.getUserProfile(userId);
         const userConfig = providerConfigFromProfile(profile);
-        if (!validateByokCredentials(userConfig).valid) {
+        if (!(await hasByokOrCredits(userConfig))) {
           return res.status(402).json({
             error: "BYOC_REQUIRED",
             message:
-              "Platform free AI is disabled. Add an AI key in Settings (xAI, Gemini, OpenRouter, Anthropic, Hugging Face, Ollama, LM Studio) — or author this unit with Hermes Agent and upload via Personal Access Token.",
+              "Platform free AI is disabled. Top up optional Prepaid Credits, connect a subscription, or add an AI key in Settings — or author this unit with Hermes Agent and upload via Personal Access Token.",
           });
         }
 
@@ -853,10 +853,10 @@ Make the progression natural from fundamentals to advanced concepts.`,
       const userId = req.user.claims.sub;
       const profile = await storage.getUserProfile(userId);
       const userConfig = providerConfigFromProfile(profile);
-      if (!validateByokCredentials(userConfig).valid) {
+      if (!(await hasByokOrCredits(userConfig))) {
         return res.status(402).json({
           error: "BYOC_REQUIRED",
-          message: "Connect an AI key in Settings to generate on-demand quizzes.",
+          message: "Top up Prepaid Credits or connect an AI provider in Settings to generate on-demand quizzes.",
         });
       }
 
@@ -1097,17 +1097,17 @@ Respond with JSON:
 
       const profile = await storage.getUserProfile(userId);
       const userConfig = providerConfigFromProfile(profile);
-      if (!validateByokCredentials(userConfig).valid) {
+      if (!(await hasByokOrCredits(userConfig))) {
         return res.status(402).json({
           error: "BYOC_REQUIRED",
-          message: "Connect an AI key in Settings to generate your course completion poster.",
+          message: "Top up Prepaid Credits or connect an AI provider in Settings to generate your course completion poster.",
         });
       }
 
       const { content: posterContent } = await generateByokOrPool(
         [{ role: "user", content: posterPrompt }],
         userConfig,
-        { responseFormat: "json", temperature: 0.8 }
+        { responseFormat: "json", temperature: 0.8, creditMode: "quiz_distill", creditDescription: `Course poster: ${topic.title.slice(0, 80)}` }
       );
 
       const fenceMatch = posterContent.match(/```(?:json)?\s*([\s\S]*?)```/);
@@ -1486,6 +1486,35 @@ Return a JSON object in this exact format:
     } catch (error: any) {
       console.error("Error testing BYOK connection:", error);
       res.status(500).json({ ok: false, message: error?.message || String(error) });
+    }
+  });
+
+  // Discover validated models for a provider (live query when credentials/URL exist, curated fallback otherwise)
+  app.post("/api/ai/models", isAuthenticated, async (req: any, res: Response) => {
+    try {
+      const userId = req.user.claims.sub;
+      const storedProfile = await storage.getUserProfile(userId);
+      const provider = typeof req.body?.provider === "string" ? req.body.provider : storedProfile?.preferredAiProvider || "openrouter";
+      const config = providerConfigFromProfile({
+        userId,
+        preferredAiProvider: provider,
+        preferredModel: req.body?.preferredModel ?? storedProfile?.preferredModel,
+        huggingFaceToken: req.body?.huggingFaceToken ?? storedProfile?.huggingFaceToken,
+        ollamaUrl: req.body?.ollamaUrl ?? storedProfile?.ollamaUrl,
+        lmStudioUrl: req.body?.lmStudioUrl ?? storedProfile?.lmStudioUrl,
+        customOpenaiUrl: req.body?.customOpenaiUrl ?? storedProfile?.customOpenaiUrl,
+        customOpenaiKey: req.body?.customOpenaiKey ?? storedProfile?.customOpenaiKey,
+        openRouterKey: req.body?.openRouterKey ?? storedProfile?.openRouterKey,
+        xaiKey: req.body?.xaiKey ?? storedProfile?.xaiKey,
+        geminiKey: req.body?.geminiKey ?? storedProfile?.geminiKey,
+        anthropicKey: req.body?.anthropicKey ?? storedProfile?.anthropicKey,
+        oauthSubscriptions: (storedProfile as any)?.oauthSubscriptions,
+      });
+      const result = await discoverProviderModels(config, provider);
+      res.json(result);
+    } catch (error: any) {
+      console.error("Error discovering AI models:", error);
+      res.status(500).json({ models: [], source: "curated", note: error?.message || "Could not load models" });
     }
   });
 
@@ -2288,11 +2317,11 @@ Only suggest topics that are genuinely relevant. If few topics match, suggest th
       const userId = req.user.claims.sub;
       const profile = await storage.getUserProfile(userId);
       const userConfig = providerConfigFromProfile(profile);
-      if (!validateByokCredentials(userConfig).valid) {
+      if (!(await hasByokOrCredits(userConfig))) {
         return res.status(402).json({
           error: "BYOC_REQUIRED",
           message:
-            "Platform free AI is disabled. Add your own AI key in Settings (xAI, Gemini, OpenRouter, Anthropic, Hugging Face, Ollama, LM Studio) — or author this course with Hermes Agent and upload via PAT.",
+            "Platform free AI is disabled. Top up optional Prepaid Credits, connect a subscription, or add your own AI key in Settings — or author this course with Hermes Agent and upload via PAT.",
         });
       }
       

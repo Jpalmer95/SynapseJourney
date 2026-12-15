@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Target, Loader2, Sparkles, Rocket, BookOpen, Compass, ChevronDown, ChevronUp, Wand2, Combine, X, MessageSquare, MapPin } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -11,12 +11,14 @@ import { AiChat } from "@/components/ai-chat";
 import type { Topic, Category } from "@shared/schema";
 import type { MyCourseItem } from "@/components/my-courses-strip";
 
-type Mode = "goal" | "custom" | "agentic" | "fuse" | "explore";
+export type CourseCreatorMode = "goal" | "custom" | "agentic" | "fuse" | "explore";
+type Mode = CourseCreatorMode;
 type CourseLength = "quick" | "standard" | "deep";
 type TechnicalLevel = "beginner" | "intermediate" | "advanced" | "expert";
 
 interface CourseCreatorProps {
   onStart: (topic: Topic, category?: Category) => void;
+  launchRequest?: { mode: CourseCreatorMode; nonce: number } | null;
 }
 
 interface ExploreSuggestion {
@@ -72,7 +74,7 @@ const MODE_META: Record<Mode, { icon: typeof Target; label: string; placeholder:
   },
 };
 
-export function CourseCreator({ onStart }: CourseCreatorProps) {
+export function CourseCreator({ onStart, launchRequest }: CourseCreatorProps) {
   const [mode, setMode] = useState<Mode>("goal");
   const [input, setInput] = useState("");
   const [interestFocus, setInterestFocus] = useState("");
@@ -87,6 +89,10 @@ export function CourseCreator({ onStart }: CourseCreatorProps) {
   const [fuseTopicIds, setFuseTopicIds] = useState<number[]>([]);
   const [fuseFreeTexts, setFuseFreeTexts] = useState<string[]>([]);
   const [fuseInput, setFuseInput] = useState("");
+  const cardRef = useRef<HTMLDivElement>(null);
+  const mainInputRef = useRef<HTMLInputElement>(null);
+  const agenticInputRef = useRef<HTMLInputElement>(null);
+  const fuseInputRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
 
   // Needed for fusion topic picker (only fetched when fuse tab opens)
@@ -106,8 +112,14 @@ export function CourseCreator({ onStart }: CourseCreatorProps) {
     const msg = err?.message || fallback;
     if (msg.includes("BYOC_REQUIRED")) {
       toast({
-        title: "Add your own AI key first",
-        description: "Synapse is BYOC: add a key in Settings (xAI, Gemini, OpenRouter, Hugging Face, Ollama, LM Studio) — or ask Hermes Agent to author it for you.",
+        title: "Choose an AI compute source in Settings",
+        description: "Top up Synapse Prepaid Credits, or connect your own subscription / API key / local model (BYOC/BYOS) in Settings.",
+        variant: "destructive",
+      });
+    } else if (msg.includes("INSUFFICIENT_CREDITS")) {
+      toast({
+        title: "Insufficient Prepaid Credits",
+        description: msg.replace(/^INSUFFICIENT_CREDITS:\s*/i, ""),
         variant: "destructive",
       });
     } else {
@@ -253,6 +265,23 @@ export function CourseCreator({ onStart }: CourseCreatorProps) {
     }
   };
 
+  useEffect(() => {
+    if (!launchRequest) return;
+    setExpanded(true);
+    switchMode(launchRequest.mode);
+    const scrollTimer = window.setTimeout(() => {
+      cardRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      const targetInput =
+        launchRequest.mode === "fuse"
+          ? fuseInputRef.current
+          : launchRequest.mode === "agentic"
+            ? agenticInputRef.current
+            : mainInputRef.current;
+      targetInput?.focus({ preventScroll: true });
+    }, 60);
+    return () => window.clearTimeout(scrollTimer);
+  }, [launchRequest?.nonce]);
+
   const addFuseFreeText = () => {
     const t = fuseInput.trim();
     if (t.length >= 2 && !fuseFreeTexts.includes(t) && fuseTopicIds.length + fuseFreeTexts.length < 6) {
@@ -262,7 +291,7 @@ export function CourseCreator({ onStart }: CourseCreatorProps) {
   };
 
   return (
-    <Card className="mx-4 mb-3 border-primary/20 bg-gradient-to-br from-primary/5 via-background to-background" data-testid="course-creator">
+    <Card ref={cardRef} className="mx-4 mb-3 border-primary/20 bg-gradient-to-br from-primary/5 via-background to-background" data-testid="course-creator">
       <CardContent className="p-3 space-y-2.5">
         {/* Compact header row — always visible, click to expand */}
         <button
@@ -365,6 +394,7 @@ export function CourseCreator({ onStart }: CourseCreatorProps) {
                   }}
                 >
                   <Input
+                    ref={fuseInputRef}
                     value={fuseInput}
                     onChange={(e) => setFuseInput(e.target.value)}
                     placeholder={meta.placeholder}
@@ -422,6 +452,7 @@ export function CourseCreator({ onStart }: CourseCreatorProps) {
               <div className="space-y-2.5 rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <Input
+                    ref={agenticInputRef}
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
                     placeholder={meta.placeholder}
@@ -488,6 +519,7 @@ export function CourseCreator({ onStart }: CourseCreatorProps) {
               >
                 <div className="flex flex-col sm:flex-row gap-2">
                   <Input
+                    ref={mainInputRef}
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
                     placeholder={meta.placeholder}
