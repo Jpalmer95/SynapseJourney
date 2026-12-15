@@ -1,7 +1,7 @@
 // server/routes/social.ts — Open Science, SOTA Bottlenecks, Hypotheses & OER Commons Routes
 import type { Express, Request, Response } from "express";
 import { storage } from "../storage";
-import { isAuthenticated } from "../replit_integrations/auth";
+import { isAuthenticated, optionalAuth } from "../replit_integrations/auth";
 import {
   insertOpenScienceIdeaSchema,
   insertOpenScienceCommentSchema,
@@ -176,16 +176,18 @@ export function registerSocialRoutes(app: Express) {
   // SOTA BOTTLENECK REGISTRY
   // ==========================================
 
-  app.get("/api/open-science/bottlenecks", async (req: Request, res: Response) => {
+  app.get("/api/open-science/bottlenecks", optionalAuth, async (req: any, res: Response) => {
     try {
       await ensureCommonsSeeded();
       const topicId = req.query.topicId ? parseInt(String(req.query.topicId), 10) : undefined;
       const domain = req.query.domain ? String(req.query.domain) : undefined;
       const limit = req.query.limit ? parseInt(String(req.query.limit), 10) : 50;
+      const userId = req.user?.claims?.sub as string | undefined;
       const bottlenecks = await storage.getSotaBottlenecks({
         topicId: Number.isNaN(topicId as number) ? undefined : topicId,
         domain,
         limit,
+        userId,
       });
       res.json(bottlenecks);
     } catch (e) {
@@ -210,10 +212,17 @@ export function registerSocialRoutes(app: Express) {
     }
   });
 
-  app.post("/api/open-science/bottlenecks/:id/upvote", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/open-science/bottlenecks/:id/upvote", isAuthenticated, async (req: any, res: Response) => {
     try {
       const id = parseInt(req.params.id, 10);
-      const updated = await storage.upvoteSotaBottleneck(id);
+      if (!Number.isInteger(id) || id <= 0) {
+        return res.status(400).json({ error: "Invalid bottleneck id" });
+      }
+      const userId = req.user.claims.sub;
+      const updated = await storage.upvoteSotaBottleneck(id, userId);
+      if (!updated) {
+        return res.status(404).json({ error: "Bottleneck not found" });
+      }
       res.json(updated);
     } catch (e) {
       console.error("Error upvoting bottleneck:", e);

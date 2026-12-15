@@ -10,7 +10,7 @@ import {
   ideaContributions, novaCoins,
   ttsAudioCache, flashcards, flashcardReviews,
   openScienceIdeas, openScienceComments,
-  sotaBottlenecks, knowledgeResources,
+  sotaBottlenecks, sotaBottleneckUpvotes, knowledgeResources,
   contentVersions, contentReviews, userApiKeys, communityPoolUsage,
   coursePlans, learningGoals, learningTimeline, topicLearningPrefs,
   coursePosters, userAccessTokens,
@@ -285,10 +285,10 @@ export interface IStorage {
   createOpenScienceComment(comment: InsertOpenScienceComment): Promise<OpenScienceComment>;
 
   // SOTA Bottlenecks & Knowledge Resources Commons
-  getSotaBottlenecks(filters?: { topicId?: number; domain?: string; limit?: number }): Promise<(SotaBottleneck & { topicTitle?: string })[]>;
+  getSotaBottlenecks(filters?: { topicId?: number; domain?: string; limit?: number; userId?: string }): Promise<(SotaBottleneck & { topicTitle?: string; hasUpvoted?: boolean })[]>;
   getSotaBottleneckById(id: number): Promise<SotaBottleneck | undefined>;
   upsertSotaBottleneck(data: InsertSotaBottleneck): Promise<SotaBottleneck>;
-  upvoteSotaBottleneck(id: number): Promise<SotaBottleneck>;
+  upvoteSotaBottleneck(id: number, userId: string): Promise<(SotaBottleneck & { hasUpvoted: boolean }) | undefined>;
   getKnowledgeResources(filters?: { topicId?: number; resourceType?: string; query?: string; limit?: number }): Promise<(KnowledgeResource & { topicTitle?: string })[]>;
   upsertKnowledgeResource(data: InsertKnowledgeResource): Promise<KnowledgeResource>;
   upsertTopicCoordinate(data: { topicId: number; x: number; y: number; z: number; axis0Label?: string; axis1Label?: string; axis2Label?: string }): Promise<void>;
@@ -2066,8 +2066,36 @@ export class DatabaseStorage implements IStorage {
     return created;
   }
 
+  private bottleneckUpvotesTableReady = false;
+
+  private async ensureBottleneckUpvotesTable(): Promise<void> {
+    if (this.bottleneckUpvotesTableReady) return;
+    const check = await db.execute(sql`SELECT to_regclass('public.sota_bottleneck_upvotes') AS tbl`);
+    if ((check.rows[0] as { tbl?: string | null } | undefined)?.tbl) {
+      this.bottleneckUpvotesTableReady = true;
+      return;
+    }
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS sota_bottleneck_upvotes (
+        id serial PRIMARY KEY,
+        bottleneck_id integer NOT NULL REFERENCES sota_bottlenecks(id) ON DELETE CASCADE,
+        user_id varchar NOT NULL,
+        created_at timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    await db.execute(sql`
+      CREATE UNIQUE INDEX IF NOT EXISTS sota_bottleneck_upvotes_bottleneck_user_unique
+        ON sota_bottleneck_upvotes (bottleneck_id, user_id)
+    `);
+    await db.execute(sql`
+      CREATE INDEX IF NOT EXISTS sota_bottleneck_upvotes_user_idx
+        ON sota_bottleneck_upvotes (user_id)
+    `);
+    this.bottleneckUpvotesTableReady = true;
+  }
+
   // SOTA Bottlenecks & Knowledge Resources Commons
-  async getSotaBottlenecks(filters?: { topicId?: number; domain?: string; limit?: number }): Promise<(SotaBottleneck & { topicTitle?: string })[]> {
+  async getSotaBottlenecks(filters?: { topicId?: number; domain?: string; limit?: number; userId?: string }): Promise<(SotaBottleneck & { topicTitle?: string; hasUpvoted?: boolean })[]> {
     const limit = filters?.limit || 50;
     const rows = await db.select({
       bottleneck: sotaBottlenecks,
@@ -2078,17 +2106,39 @@ export class DatabaseStorage implements IStorage {
       .orderBy(desc(sotaBottlenecks.upvotes), desc(sotaBottlenecks.createdAt))
       .limit(limit * 2);
 
-    return rows
+    const filtered = rows
       .filter((r) => {
         if (filters?.topicId && r.bottleneck.topicId !== filters.topicId) return false;
         if (filters?.domain && filters.domain !== "all" && r.bottleneck.domain.toLowerCase() !== filters.domain.toLowerCase()) return false;
         return true;
       })
-      .slice(0, limit)
-      .map((r) => ({
-        ...r.bottleneck,
-        ...(r.topicTitle ? { topicTitle: r.topicTitle } : {}),
-      }));
+      .slice(0, limit);
+
+    let upvotedIds = new Set<number>();
+    if (filters?.userId && filtered.length > 0) {
+      try {
+        await this.ensureBottleneckUpvotesTable();
+        const ids = filtered.map((r) => r.bottleneck.id);
+        const voteRows = await db
+          .select({ bottleneckId: sotaBottleneckUpvotes.bottleneckId })
+          .from(sotaBottleneckUpvotes)
+          .where(
+            and(
+              eq(sotaBottleneckUpvotes.userId, filters.userId),
+              inArray(sotaBottleneckUpvotes.bottleneckId, ids),
+            ),
+          );
+        upvotedIds = new Set(voteRows.map((v) => v.bottleneckId));
+      } catch (err) {
+        console.warn("[SotaBottlenecks] Could not read user upvote state:", (err as Error).message);
+      }
+    }
+
+    return filtered.map((r) => ({
+      ...r.bottleneck,
+      ...(r.topicTitle ? { topicTitle: r.topicTitle } : {}),
+      hasUpvoted: upvotedIds.has(r.bottleneck.id),
+    }));
   }
 
   async getSotaBottleneckById(id: number): Promise<SotaBottleneck | undefined> {
@@ -2107,12 +2157,46 @@ export class DatabaseStorage implements IStorage {
     return created;
   }
 
-  async upvoteSotaBottleneck(id: number): Promise<SotaBottleneck> {
-    const [updated] = await db.update(sotaBottlenecks)
-      .set({ upvotes: sql`${sotaBottlenecks.upvotes} + 1` })
-      .where(eq(sotaBottlenecks.id, id))
-      .returning();
-    return updated;
+  async upvoteSotaBottleneck(id: number, userId: string): Promise<(SotaBottleneck & { hasUpvoted: boolean }) | undefined> {
+    await this.ensureBottleneckUpvotesTable();
+    return db.transaction(async (tx) => {
+      const existingBn = await tx.execute(
+        sql`SELECT id FROM sota_bottlenecks WHERE id = ${id} FOR UPDATE`,
+      );
+      if (existingBn.rows.length === 0) {
+        return undefined;
+      }
+
+      const deleted = await tx
+        .delete(sotaBottleneckUpvotes)
+        .where(
+          and(
+            eq(sotaBottleneckUpvotes.bottleneckId, id),
+            eq(sotaBottleneckUpvotes.userId, userId),
+          ),
+        )
+        .returning({ id: sotaBottleneckUpvotes.id });
+
+      if (deleted.length > 0) {
+        const [updated] = await tx
+          .update(sotaBottlenecks)
+          .set({ upvotes: sql`GREATEST(0, ${sotaBottlenecks.upvotes} - 1)` })
+          .where(eq(sotaBottlenecks.id, id))
+          .returning();
+        return updated ? { ...updated, hasUpvoted: false } : undefined;
+      }
+
+      await tx
+        .insert(sotaBottleneckUpvotes)
+        .values({ bottleneckId: id, userId });
+
+      const [updated] = await tx
+        .update(sotaBottlenecks)
+        .set({ upvotes: sql`${sotaBottlenecks.upvotes} + 1` })
+        .where(eq(sotaBottlenecks.id, id))
+        .returning();
+      return updated ? { ...updated, hasUpvoted: true } : undefined;
+    });
   }
 
   async getKnowledgeResources(filters?: { topicId?: number; resourceType?: string; query?: string; limit?: number }): Promise<(KnowledgeResource & { topicTitle?: string })[]> {

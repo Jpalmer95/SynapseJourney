@@ -37,14 +37,18 @@ function stringList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 }
 
+type BottleneckItem = SotaBottleneck & { topicTitle?: string; hasUpvoted?: boolean };
+
 function BottleneckDetail({
   bottleneck,
   loading,
+  isUpvoting,
   onUpvote,
   onFormulate,
 }: {
-  bottleneck: (SotaBottleneck & { topicTitle?: string }) | null;
+  bottleneck: BottleneckItem | null;
   loading: boolean;
+  isUpvoting: boolean;
   onUpvote: (id: number) => void;
   onFormulate: (bn: SotaBottleneck) => void;
 }) {
@@ -67,33 +71,34 @@ function BottleneckDetail({
   }
   const approaches = stringList(bottleneck.currentApproaches);
   const questions = stringList(bottleneck.openQuestions);
+  const upvoted = Boolean(bottleneck.hasUpvoted);
   return (
-    <div className="space-y-4 max-w-3xl">
+    <div className="space-y-4 max-w-3xl w-full min-w-0">
       <Link href="/open-science/bottlenecks" className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
-        <ArrowLeft className="h-4 w-4" />
+        <ArrowLeft className="h-4 w-4 shrink-0" />
         All bottlenecks
       </Link>
-      <Card className="border-amber-500/25">
-        <CardHeader>
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="outline" className="border-amber-500/40 text-amber-400 text-xs">{bottleneck.domain}</Badge>
-            <Badge variant="outline" className="text-[10px] uppercase">{bottleneck.status}</Badge>
-            <Badge variant="secondary" className="text-[10px] capitalize">{bottleneck.difficulty}</Badge>
+      <Card className="border-amber-500/25 min-w-0 overflow-hidden">
+        <CardHeader className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <Badge variant="outline" className="max-w-full whitespace-normal text-left border-amber-500/40 text-amber-400 text-xs">{bottleneck.domain}</Badge>
+            <Badge variant="outline" className="max-w-full whitespace-normal text-[10px] uppercase">{bottleneck.status}</Badge>
+            <Badge variant="secondary" className="max-w-full whitespace-normal text-[10px] capitalize">{bottleneck.difficulty}</Badge>
             {bottleneck.source === "nextgen_extracted" && (
-              <Badge variant="secondary" className="text-[10px]">Course extracted</Badge>
+              <Badge variant="secondary" className="max-w-full whitespace-normal text-[10px]">Course extracted</Badge>
             )}
           </div>
-          <CardDescription className="text-sm text-foreground/90 pt-2">{bottleneck.description}</CardDescription>
+          <CardDescription className="text-sm text-foreground/90 pt-2 break-words [overflow-wrap:anywhere]">{bottleneck.description}</CardDescription>
         </CardHeader>
-        <CardContent className="space-y-4 text-sm">
-          <div className="p-3 rounded-md bg-amber-500/10 border border-amber-500/20">
+        <CardContent className="space-y-4 text-sm min-w-0 break-words [overflow-wrap:anywhere]">
+          <div className="p-3 rounded-md bg-amber-500/10 border border-amber-500/20 min-w-0">
             <p className="text-xs font-semibold text-amber-400 mb-1">Why solving this matters</p>
             <p>{bottleneck.whyItMatters}</p>
           </div>
           {bottleneck.topicId && bottleneck.topicTitle && (
-            <Link href={`/rabbit-hole?topic=${bottleneck.topicId}`} className="text-primary hover:underline inline-flex items-center gap-1">
-              <Compass className="h-3.5 w-3.5" />
-              Course: {bottleneck.topicTitle}
+            <Link href={`/rabbit-hole?topic=${bottleneck.topicId}`} className="text-primary hover:underline inline-flex items-center gap-1 max-w-full break-words">
+              <Compass className="h-3.5 w-3.5 shrink-0" />
+              <span className="min-w-0">Course: {bottleneck.topicTitle}</span>
             </Link>
           )}
           {approaches.length > 0 && (
@@ -117,8 +122,21 @@ function BottleneckDetail({
             </div>
           )}
         </CardContent>
-        <CardFooter className="border-t border-border/40 flex items-center justify-between gap-2">
-          <Button size="sm" variant="ghost" className="gap-1.5" onClick={() => onUpvote(bottleneck.id)}>
+        <CardFooter className="border-t border-border/40 flex flex-wrap items-center justify-between gap-2">
+          <Button
+            size="sm"
+            variant={upvoted ? "secondary" : "ghost"}
+            className={
+              upvoted
+                ? "gap-1.5 h-8 border-amber-500/40 bg-amber-500/15 text-amber-400 hover:bg-amber-500/20"
+                : "gap-1.5 h-8"
+            }
+            disabled={isUpvoting}
+            aria-pressed={upvoted}
+            aria-label={upvoted ? "Remove upvote" : "Upvote bottleneck"}
+            title={upvoted ? "Click to remove your upvote" : "Upvote this bottleneck"}
+            onClick={() => onUpvote(bottleneck.id)}
+          >
             <ArrowUp className="h-4 w-4" />
             {bottleneck.upvotes}
           </Button>
@@ -185,12 +203,13 @@ export function OpenSciencePage() {
   const [resDescription, setResDescription] = useState("");
 
   const [newComment, setNewComment] = useState("");
+  const [pendingBottleneckUpvotes, setPendingBottleneckUpvotes] = useState<Set<number>>(() => new Set());
 
   const { data: topics = [] } = useQuery<Topic[]>({
     queryKey: ["/api/topics"],
   });
 
-  const { data: bottlenecks = [], isLoading: loadingBottlenecks } = useQuery<(SotaBottleneck & { topicTitle?: string })[]>({
+  const { data: bottlenecks = [], isLoading: loadingBottlenecks } = useQuery<BottleneckItem[]>({
     queryKey: ["/api/open-science/bottlenecks"],
   });
 
@@ -337,11 +356,53 @@ export function OpenSciencePage() {
   const upvoteBottleneckMutation = useMutation({
     mutationFn: async (id: number) => {
       const res = await fetch(`/api/open-science/bottlenecks/${id}/upvote`, { method: "POST" });
-      if (!res.ok) throw new Error("Failed to upvote");
-      return res.json();
+      if (res.status === 401) {
+        throw new Error("Please sign in to upvote bottlenecks.");
+      }
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.error || body.message || "Failed to update upvote");
+      }
+      return res.json() as Promise<BottleneckItem>;
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["/api/open-science/bottlenecks"] }),
+    onMutate: (id: number) => {
+      setPendingBottleneckUpvotes((prev) => {
+        const next = new Set(prev);
+        next.add(id);
+        return next;
+      });
+    },
+    onSuccess: (updated) => {
+      queryClient.setQueryData<BottleneckItem[]>(["/api/open-science/bottlenecks"], (prev) =>
+        prev?.map((item) =>
+          item.id === updated.id
+            ? { ...item, upvotes: updated.upvotes, hasUpvoted: updated.hasUpvoted }
+            : item,
+        ),
+      );
+      queryClient.invalidateQueries({ queryKey: ["/api/open-science/bottlenecks"] });
+    },
+    onError: (err: any) => {
+      toast({
+        title: "Could not update upvote",
+        description: err?.message || "Please try again.",
+        variant: "destructive",
+      });
+    },
+    onSettled: (_data, _error, id) => {
+      setPendingBottleneckUpvotes((prev) => {
+        if (!prev.has(id)) return prev;
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+    },
   });
+
+  const handleToggleBottleneckUpvote = (id: number) => {
+    if (pendingBottleneckUpvotes.has(id)) return;
+    upvoteBottleneckMutation.mutate(id);
+  };
 
   const aiReviewMutation = useMutation({
     mutationFn: async (id: number) => {
@@ -441,15 +502,15 @@ export function OpenSciencePage() {
     <AppLayout mobileTitle="Open Science & SOTA">
       <div className="max-w-6xl mx-auto w-full min-w-0 p-4 md:p-8 space-y-6">
         {/* Header */}
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-border/60 pb-6">
-          <div>
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-border/60 pb-6 min-w-0">
+          <div className="min-w-0">
             <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-primary mb-1">
-              <FlaskConical className="h-3.5 w-3.5" />
+              <FlaskConical className="h-3.5 w-3.5 shrink-0" />
               Polymath Frontier & Commons
             </div>
-            <h1 className="text-2xl md:text-3xl font-bold flex items-start gap-3">
+            <h1 className="text-2xl md:text-3xl font-bold flex items-start gap-3 min-w-0">
               <Telescope className="h-8 w-8 text-primary shrink-0" />
-              <span>
+              <span className="min-w-0 break-words">
                 {section === "detail"
                   ? selectedBottleneck?.title ?? "SOTA Bottleneck"
                   : section === "oer"
@@ -459,7 +520,7 @@ export function OpenSciencePage() {
                       : "SOTA Frontier Bottlenecks"}
               </span>
             </h1>
-            <p className="text-muted-foreground mt-2 max-w-2xl text-sm">
+            <p className="text-muted-foreground mt-2 max-w-2xl text-sm break-words">
               {section === "oer"
                 ? "Textbooks, lectures, papers, and simulations in the OER library. Open Educational Resources stay free to read."
                 : "Track unsolved SOTA bottlenecks, test falsifiable hypotheses, and browse Open Educational Resources (OER)."}
@@ -665,25 +726,26 @@ export function OpenSciencePage() {
           ))}
         </nav>
 
-        <div className="space-y-6">
+        <div className="space-y-6 min-w-0">
           {section === "detail" && (
             <BottleneckDetail
               bottleneck={selectedBottleneck}
               loading={loadingBottlenecks}
-              onUpvote={(id) => upvoteBottleneckMutation.mutate(id)}
+              isUpvoting={selectedBottleneck ? pendingBottleneckUpvotes.has(selectedBottleneck.id) : false}
+              onUpvote={handleToggleBottleneckUpvote}
               onFormulate={handleLaunchHypothesisFromBottleneck}
             />
           )}
 
           {section === "bottlenecks" && (
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center gap-2">
+          <div className="space-y-4 min-w-0">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
               {domains.map((dom) => (
                 <Button
                   key={dom}
                   size="sm"
                   variant={domainFilter === dom ? "default" : "outline"}
-                  className="h-7 text-xs capitalize"
+                  className="h-auto min-h-7 max-w-full whitespace-normal text-left py-1 text-xs capitalize leading-snug"
                   onClick={() => setDomainFilter(dom)}
                 >
                   {dom === "all" ? "All Domains" : dom}
@@ -700,36 +762,47 @@ export function OpenSciencePage() {
                 <p className="text-muted-foreground">No SOTA bottlenecks match this filter yet.</p>
               </Card>
             ) : (
-              <div className="grid gap-4 md:grid-cols-2">
-                {filteredBottlenecks.map((bn) => (
-                    <Card key={bn.id} className="border-amber-500/25 bg-card/60 flex flex-col justify-between">
+              <div className="grid gap-4 md:grid-cols-2 min-w-0">
+                {filteredBottlenecks.map((bn) => {
+                  const upvoted = Boolean(bn.hasUpvoted);
+                  const upvoting = pendingBottleneckUpvotes.has(bn.id);
+                  return (
+                    <Card key={bn.id} className="min-w-0 overflow-hidden border-amber-500/25 bg-card/60 flex flex-col justify-between">
                       <Link
                         href={`/open-science/bottlenecks/${bn.id}`}
-                        className="block flex-1 rounded-t-xl hover:bg-amber-500/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        className="block flex-1 min-w-0 rounded-t-xl hover:bg-amber-500/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
-                        <CardHeader className="pb-2">
-                          <div className="flex items-center justify-between gap-2 flex-wrap mb-1">
-                            <Badge variant="outline" className="border-amber-500/40 text-amber-400 text-xs">
+                        <CardHeader className="pb-2 min-w-0">
+                          <div className="flex items-center justify-between gap-2 flex-wrap min-w-0 mb-1">
+                            <Badge variant="outline" className="max-w-full whitespace-normal text-left border-amber-500/40 text-amber-400 text-xs">
                               {bn.domain}
                             </Badge>
-                            <Badge variant="outline" className="text-[10px] uppercase">{bn.status}</Badge>
+                            <Badge variant="outline" className="max-w-full whitespace-normal shrink-0 text-[10px] uppercase">{bn.status}</Badge>
                           </div>
-                          <CardTitle className="text-lg leading-snug">{bn.title}</CardTitle>
+                          <CardTitle className="text-lg leading-snug break-words">{bn.title}</CardTitle>
                         </CardHeader>
-                        <CardContent className="space-y-2 text-sm">
-                          <p className="text-muted-foreground line-clamp-3">{bn.description}</p>
-                          <p className="text-xs text-muted-foreground line-clamp-2">
+                        <CardContent className="space-y-2 text-sm min-w-0">
+                          <p className="text-muted-foreground line-clamp-3 break-words [overflow-wrap:anywhere]">{bn.description}</p>
+                          <p className="text-xs text-muted-foreground line-clamp-2 break-words [overflow-wrap:anywhere]">
                             <strong className="text-amber-400">Why it matters: </strong>
                             {bn.whyItMatters}
                           </p>
                         </CardContent>
                       </Link>
-                      <CardFooter className="pt-3 border-t border-border/40 flex items-center justify-between gap-2">
+                      <CardFooter className="pt-3 border-t border-border/40 flex flex-wrap items-center justify-between gap-2">
                         <Button
                           size="sm"
-                          variant="ghost"
-                          className="gap-1.5 h-8"
-                          onClick={() => upvoteBottleneckMutation.mutate(bn.id)}
+                          variant={upvoted ? "secondary" : "ghost"}
+                          className={
+                            upvoted
+                              ? "gap-1.5 h-8 border-amber-500/40 bg-amber-500/15 text-amber-400 hover:bg-amber-500/20"
+                              : "gap-1.5 h-8"
+                          }
+                          disabled={upvoting}
+                          aria-pressed={upvoted}
+                          aria-label={upvoted ? "Remove upvote" : "Upvote bottleneck"}
+                          title={upvoted ? "Click to remove your upvote" : "Upvote this bottleneck"}
+                          onClick={() => handleToggleBottleneckUpvote(bn.id)}
                         >
                           <ArrowUp className="h-4 w-4" />
                           {bn.upvotes}
@@ -737,7 +810,7 @@ export function OpenSciencePage() {
                         <Button
                           size="sm"
                           variant="outline"
-                          className="gap-1.5 h-8 text-xs border-primary/40 text-primary hover:bg-primary/10"
+                          className="gap-1.5 h-8 text-xs max-w-full border-primary/40 text-primary hover:bg-primary/10"
                           onClick={() => handleLaunchHypothesisFromBottleneck(bn)}
                         >
                           <Sparkles className="h-3.5 w-3.5" />
@@ -745,7 +818,8 @@ export function OpenSciencePage() {
                         </Button>
                       </CardFooter>
                     </Card>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

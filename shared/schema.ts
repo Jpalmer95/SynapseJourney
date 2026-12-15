@@ -330,6 +330,25 @@ export const sotaBottlenecks = pgTable("sota_bottlenecks", {
   createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
 });
 
+// Per-user upvote ledger for SOTA bottlenecks (one vote per user per bottleneck)
+export const sotaBottleneckUpvotes = pgTable(
+  "sota_bottleneck_upvotes",
+  {
+    id: serial("id").primaryKey(),
+    bottleneckId: integer("bottleneck_id")
+      .references(() => sotaBottlenecks.id, { onDelete: "cascade" })
+      .notNull(),
+    userId: varchar("user_id").notNull(),
+    createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+  },
+  (table) => ({
+    bottleneckUserUnique: uniqueIndex("sota_bottleneck_upvotes_bottleneck_user_unique").on(
+      table.bottleneckId,
+      table.userId,
+    ),
+  }),
+);
+
 // Knowledge Resources Commons (OER, textbooks, papers, videos, wikis, tools — indexed as the system grows)
 export const knowledgeResources = pgTable("knowledge_resources", {
   id: serial("id").primaryKey(),
