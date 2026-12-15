@@ -100,14 +100,14 @@ export function HomePage() {
             />
           </Suspense>
         ) : (
-          <div key="command-center" className="min-h-screen pb-24 md:pb-12 pt-16 md:pt-0">
+          <div key="command-center" className="min-h-screen pb-24 md:pb-12">
             {/* Top Hybrid Search & Command Bar */}
-            <div className="sticky top-16 md:top-0 z-30 px-4 md:px-8 py-3 bg-background/90 backdrop-blur border-b border-border/50">
+            <div className="sticky top-14 md:top-0 z-30 px-4 md:px-8 py-3 bg-background/90 backdrop-blur border-b border-border/50">
               <div className="max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex-1 max-w-2xl">
                   <HomeSearch onDive={handleDive} />
                 </div>
-                <div className="flex items-center gap-2 shrink-0 pr-12 md:pr-20">
+                <div className="flex items-center gap-2 shrink-0 md:pr-20">
                   <Link href="/map">
                     <Button variant="outline" size="sm" className="h-8 text-xs gap-1.5">
                       <MapIcon className="h-3.5 w-3.5 text-primary" />
@@ -120,7 +120,7 @@ export function HomePage() {
                       Playground
                     </Button>
                   </Link>
-                  <Link href="/open-science">
+                  <Link href="/open-science/bottlenecks">
                     <Button variant="outline" size="sm" className="h-8 text-xs gap-1.5">
                       <Telescope className="h-3.5 w-3.5 text-amber-500" />
                       SOTA Lab ({bottlenecks.length})
@@ -283,9 +283,10 @@ export function HomePage() {
                   </CardHeader>
                   <CardContent className="space-y-2.5">
                     {bottlenecks.slice(0, 3).map((bn) => (
-                      <div
+                      <Link
                         key={bn.id}
-                        className="p-2.5 rounded-lg border border-border/60 bg-background/60 space-y-1"
+                        href={`/open-science/bottlenecks/${bn.id}`}
+                        className="block p-2.5 rounded-lg border border-border/60 bg-background/60 space-y-1 hover:border-amber-500/50 transition-colors"
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-[10px] font-mono text-amber-400 uppercase truncate">
@@ -295,11 +296,11 @@ export function HomePage() {
                         </div>
                         <p className="text-xs font-medium line-clamp-1">{bn.title}</p>
                         <p className="text-[11px] text-muted-foreground line-clamp-2">{bn.whyItMatters}</p>
-                      </div>
+                      </Link>
                     ))}
                   </CardContent>
                   <div className="p-4 pt-0">
-                    <Link href="/open-science">
+                    <Link href="/open-science/bottlenecks">
                       <Button variant="outline" size="sm" className="w-full gap-1.5 text-xs">
                         <Telescope className="h-3.5 w-3.5 text-amber-500" />
                         Explore Bottlenecks & Propose Hypothesis
@@ -315,7 +316,7 @@ export function HomePage() {
                     <div className="flex items-center justify-between">
                       <CardTitle className="text-base flex items-center gap-2">
                         <BookOpen className="h-4 w-4 text-emerald-500" />
-                        Open Resource Commons
+                        Open Educational Resources (OER)
                       </CardTitle>
                       <Badge variant="outline" className="border-emerald-500/40 text-emerald-400 text-xs">
                         {resources.length} Indexed
@@ -345,10 +346,10 @@ export function HomePage() {
                     ))}
                   </CardContent>
                   <div className="p-4 pt-0">
-                    <Link href="/open-science">
+                    <Link href="/open-science/oer">
                       <Button variant="outline" size="sm" className="w-full gap-1.5 text-xs">
                         <BookOpen className="h-3.5 w-3.5 text-emerald-500" />
-                        Search Full OER Library
+                        Browse the OER library
                         <ArrowRight className="h-3.5 w-3.5 ml-auto" />
                       </Button>
                     </Link>

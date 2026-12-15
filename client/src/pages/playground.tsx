@@ -34,7 +34,7 @@ export function PlaygroundPage() {
   const [activeDomain, setActiveDomain] = useState<SandboxDomain>("optics_photonics");
 
   const content = (
-    <div className="min-h-screen bg-background pb-24 md:pb-12 pt-16 md:pt-0">
+    <div className="min-h-screen bg-background pb-24 md:pb-12">
       <Helmet>
         <title>Interactive Learning Playground — Synapse</title>
         <meta
@@ -44,7 +44,7 @@ export function PlaygroundPage() {
       </Helmet>
 
       {/* Top Header */}
-      <div className="sticky top-16 md:top-0 z-30 border-b border-border/60 bg-background/90 backdrop-blur px-4 md:px-8 py-3">
+      <div className="sticky top-14 md:top-0 z-30 border-b border-border/60 bg-background/90 backdrop-blur px-4 md:px-8 py-3">
         <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             {!isAuthenticated && (

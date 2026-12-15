@@ -187,6 +187,10 @@ function AppContent() {
       <Route path="/explore" component={ExplorePage} />
       <Route path="/rabbit-hole" component={RabbitHolePage} />
       <Route path="/collection" component={CollectionPage} />
+      <Route path="/open-science/bottlenecks/:id" component={OpenSciencePage} />
+      <Route path="/open-science/bottlenecks" component={OpenSciencePage} />
+      <Route path="/open-science/hypotheses" component={OpenSciencePage} />
+      <Route path="/open-science/oer" component={OpenSciencePage} />
       <Route path="/open-science" component={OpenSciencePage} />
       <Route path="/playground" component={PlaygroundPage} />
       <Route path="/agents" component={AgentsPage} />

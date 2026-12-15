@@ -24,9 +24,12 @@ export function BottomNav() {
       aria-label="Primary"
       className="fixed bottom-0 left-0 right-0 z-50 bg-background/85 backdrop-blur-lg border-t border-border md:hidden"
     >
-      <div className="flex items-center justify-around h-16 px-2">
+      <div className="flex items-stretch h-16 px-1">
         {navItems.map((item) => {
-          const isActive = location === item.href;
+          const isActive =
+            item.href === "/"
+              ? location === "/"
+              : location === item.href || location.startsWith(`${item.href}/`);
           return (
             <Link
               key={item.href}
@@ -34,16 +37,16 @@ export function BottomNav() {
               aria-label={item.label}
               aria-current={isActive ? "page" : undefined}
               className={cn(
-                "flex flex-col items-center justify-center gap-0.5 h-14 w-14 shrink-0 rounded-md transition-colors",
+                "flex flex-1 min-w-0 flex-col items-center justify-center gap-0.5 px-0.5 rounded-md transition-colors",
                 "hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 isActive && "text-primary",
               )}
               data-testid={`nav-${item.label.toLowerCase().replace(/\s+/g, "-")}`}
             >
-              <item.icon className={cn("h-5 w-5", isActive && "text-primary")} />
+              <item.icon className={cn("h-5 w-5 shrink-0", isActive && "text-primary")} />
               <span
                 className={cn(
-                  "text-[10px] leading-tight",
+                  "w-full text-center text-[10px] leading-tight truncate",
                   isActive ? "text-primary font-medium" : "text-muted-foreground",
                 )}
               >
@@ -76,7 +79,10 @@ export function SideNav() {
 
       <div className="flex flex-col items-center gap-3 flex-1">
         {navItems.map((item) => {
-          const isActive = location === item.href;
+          const isActive =
+            item.href === "/"
+              ? location === "/"
+              : location === item.href || location.startsWith(`${item.href}/`);
           return (
             <Link
               key={item.href}

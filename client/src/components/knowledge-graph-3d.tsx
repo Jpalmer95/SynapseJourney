@@ -795,7 +795,7 @@ function MobileKnowledgeList({
   };
 
   return (
-    <div className="h-screen w-full bg-[#0f172a] flex flex-col">
+    <div className="flex-1 w-full min-h-[calc(100dvh-3.5rem-5rem)] bg-[#0f172a] flex flex-col">
       <div className="shrink-0 p-4 pb-2">
         <h2 className="text-base font-semibold text-white mb-1">Knowledge Map</h2>
         {axes && (

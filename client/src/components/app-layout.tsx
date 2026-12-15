@@ -10,16 +10,16 @@ interface AppLayoutProps {
 
 export function AppLayout({ children, showMobileHeader = true, mobileTitle = "Synapse" }: AppLayoutProps) {
   return (
-    <div className="min-h-screen bg-background">
+    <div className="min-h-dvh bg-background">
       <SideNav />
 
-      <div className="md:pl-16">
+      <div className="md:pl-16 min-h-dvh flex flex-col">
         {showMobileHeader && (
-          <header className="fixed top-0 right-0 z-40 p-4 md:hidden flex items-center justify-between w-full bg-background/50 backdrop-blur-md">
-            <div className="flex items-center gap-2">
-              <span className="font-semibold">{mobileTitle}</span>
+          <header className="sticky top-0 z-40 h-14 shrink-0 px-4 md:hidden flex items-center justify-between gap-3 w-full border-b border-border bg-background/85 backdrop-blur-md">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="font-semibold truncate">{mobileTitle}</span>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 shrink-0">
               <ThemeToggle />
               <UserProfileMenu />
             </div>
@@ -38,7 +38,7 @@ export function AppLayout({ children, showMobileHeader = true, mobileTitle = "Sy
           <UserProfileMenu />
         </div>
 
-        <main className="pb-20 md:pb-0">
+        <main className="flex-1 flex flex-col pb-20 md:pb-0">
           {children}
         </main>
 

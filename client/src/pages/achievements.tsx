@@ -107,7 +107,7 @@ export default function AchievementsPage() {
 
   return (
     <AppLayout mobileTitle="Achievements">
-      <div className="max-w-4xl mx-auto px-4 py-8 pt-16 md:pt-8">
+      <div className="max-w-4xl mx-auto px-4 py-8">
           <motion.div
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}

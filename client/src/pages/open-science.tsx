@@ -4,7 +4,6 @@ import { AppLayout } from "@/components/app-layout";
 import { Card, CardHeader, CardTitle, CardContent, CardFooter, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
@@ -26,18 +25,131 @@ import {
   Search,
   Brain,
   Loader2,
+  ArrowLeft,
   Compass,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
 import { formatDistanceToNow } from "date-fns";
 import type { OpenScienceIdea, Topic, OpenScienceComment, SotaBottleneck, KnowledgeResource } from "@shared/schema";
+
+function stringList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+}
+
+function BottleneckDetail({
+  bottleneck,
+  loading,
+  onUpvote,
+  onFormulate,
+}: {
+  bottleneck: (SotaBottleneck & { topicTitle?: string }) | null;
+  loading: boolean;
+  onUpvote: (id: number) => void;
+  onFormulate: (bn: SotaBottleneck) => void;
+}) {
+  if (loading) {
+    return (
+      <div className="flex justify-center py-16">
+        <Loader2 className="h-7 w-7 animate-spin text-primary" />
+      </div>
+    );
+  }
+  if (!bottleneck) {
+    return (
+      <Card className="p-8 text-center border-dashed space-y-3">
+        <p className="text-muted-foreground">That bottleneck is not in the registry.</p>
+        <Link href="/open-science/bottlenecks">
+          <Button variant="outline" size="sm">Back to bottlenecks</Button>
+        </Link>
+      </Card>
+    );
+  }
+  const approaches = stringList(bottleneck.currentApproaches);
+  const questions = stringList(bottleneck.openQuestions);
+  return (
+    <div className="space-y-4 max-w-3xl">
+      <Link href="/open-science/bottlenecks" className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
+        <ArrowLeft className="h-4 w-4" />
+        All bottlenecks
+      </Link>
+      <Card className="border-amber-500/25">
+        <CardHeader>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="outline" className="border-amber-500/40 text-amber-400 text-xs">{bottleneck.domain}</Badge>
+            <Badge variant="outline" className="text-[10px] uppercase">{bottleneck.status}</Badge>
+            <Badge variant="secondary" className="text-[10px] capitalize">{bottleneck.difficulty}</Badge>
+            {bottleneck.source === "nextgen_extracted" && (
+              <Badge variant="secondary" className="text-[10px]">Course extracted</Badge>
+            )}
+          </div>
+          <CardDescription className="text-sm text-foreground/90 pt-2">{bottleneck.description}</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4 text-sm">
+          <div className="p-3 rounded-md bg-amber-500/10 border border-amber-500/20">
+            <p className="text-xs font-semibold text-amber-400 mb-1">Why solving this matters</p>
+            <p>{bottleneck.whyItMatters}</p>
+          </div>
+          {bottleneck.topicId && bottleneck.topicTitle && (
+            <Link href={`/rabbit-hole?topic=${bottleneck.topicId}`} className="text-primary hover:underline inline-flex items-center gap-1">
+              <Compass className="h-3.5 w-3.5" />
+              Course: {bottleneck.topicTitle}
+            </Link>
+          )}
+          {approaches.length > 0 && (
+            <div>
+              <p className="text-xs font-semibold text-muted-foreground mb-1">Current SOTA approaches</p>
+              <ul className="list-disc list-inside space-y-1">
+                {approaches.map((approach, index) => (
+                  <li key={index}>{approach}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {questions.length > 0 && (
+            <div>
+              <p className="text-xs font-semibold text-primary mb-1">Open frontier questions</p>
+              <ul className="list-disc list-inside space-y-1">
+                {questions.map((question, index) => (
+                  <li key={index}>{question}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </CardContent>
+        <CardFooter className="border-t border-border/40 flex items-center justify-between gap-2">
+          <Button size="sm" variant="ghost" className="gap-1.5" onClick={() => onUpvote(bottleneck.id)}>
+            <ArrowUp className="h-4 w-4" />
+            {bottleneck.upvotes}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            className="gap-1.5 text-xs border-primary/40 text-primary hover:bg-primary/10"
+            onClick={() => onFormulate(bottleneck)}
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            Formulate Hypothesis
+          </Button>
+        </CardFooter>
+      </Card>
+    </div>
+  );
+}
 
 export function OpenSciencePage() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
-
-  const [activeTab, setActiveTab] = useState("bottlenecks");
+  const [location, setLocation] = useLocation();
+  const detailMatch = location.match(/^\/open-science\/bottlenecks\/(\d+)$/);
+  const detailId = detailMatch?.[1] ?? null;
+  const section = detailId
+    ? "detail"
+    : location === "/open-science/oer"
+      ? "oer"
+      : location === "/open-science/hypotheses"
+        ? "hypotheses"
+        : "bottlenecks";
   const [domainFilter, setDomainFilter] = useState("all");
   const [resourceTypeFilter, setResourceTypeFilter] = useState("all");
   const [resourceSearch, setResourceSearch] = useState("");
@@ -107,6 +219,10 @@ export function OpenSciencePage() {
     return bottlenecks.filter((b) => domainFilter === "all" || b.domain === domainFilter);
   }, [bottlenecks, domainFilter]);
 
+  const selectedBottleneck = detailId
+    ? bottlenecks.find((b) => String(b.id) === detailId) ?? null
+    : null;
+
   const filteredIdeas = useMemo(() => {
     const q = ideaSearch.trim().toLowerCase();
     if (!q) return ideas;
@@ -150,7 +266,7 @@ export function OpenSciencePage() {
       setNewFalsifiability("");
       setSelectedTopicId("none");
       setSelectedBottleneckId("none");
-      setActiveTab("hypotheses");
+      setLocation("/open-science/hypotheses");
       toast({
         title: "Hypothesis Published",
         description: "Your structured hypothesis is live in the Open Science Lab.",
@@ -331,12 +447,22 @@ export function OpenSciencePage() {
               <FlaskConical className="h-3.5 w-3.5" />
               Polymath Frontier & Commons
             </div>
-            <h1 className="text-3xl font-bold flex items-center gap-3">
-              <Telescope className="h-8 w-8 text-primary" />
-              Open Science, SOTA Bottlenecks & OER Commons
+            <h1 className="text-2xl md:text-3xl font-bold flex items-start gap-3">
+              <Telescope className="h-8 w-8 text-primary shrink-0" />
+              <span>
+                {section === "detail"
+                  ? selectedBottleneck?.title ?? "SOTA Bottleneck"
+                  : section === "oer"
+                    ? "Open Educational Resources (OER)"
+                    : section === "hypotheses"
+                      ? "Hypotheses & Lab"
+                      : "SOTA Frontier Bottlenecks"}
+              </span>
             </h1>
             <p className="text-muted-foreground mt-2 max-w-2xl text-sm">
-              Track real unsolved SOTA bottlenecks across industries, formulate falsifiable cross-domain hypotheses, run BYOC AI peer review, and explore the growing Open Educational Resource library.
+              {section === "oer"
+                ? "Textbooks, lectures, papers, and simulations in the OER library. Open Educational Resources stay free to read."
+                : "Track unsolved SOTA bottlenecks, test falsifiable hypotheses, and browse Open Educational Resources (OER)."}
             </p>
           </div>
 
@@ -515,24 +641,42 @@ export function OpenSciencePage() {
           </div>
         </div>
 
-        <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
-          <TabsList className="grid w-full grid-cols-3">
-            <TabsTrigger value="bottlenecks" className="gap-2">
-              <AlertTriangle className="h-4 w-4 text-amber-500" />
-              <span>SOTA Bottlenecks ({bottlenecks.length})</span>
-            </TabsTrigger>
-            <TabsTrigger value="hypotheses" className="gap-2">
-              <FlaskConical className="h-4 w-4 text-primary" />
-              <span>Hypotheses & Lab ({ideas.length})</span>
-            </TabsTrigger>
-            <TabsTrigger value="commons" className="gap-2">
-              <BookOpen className="h-4 w-4 text-emerald-500" />
-              <span>OER Resource Commons ({resources.length})</span>
-            </TabsTrigger>
-          </TabsList>
+        <nav className="flex flex-wrap gap-2" aria-label="Open science sections">
+          {(
+            [
+              { href: "/open-science/bottlenecks", label: "SOTA Bottlenecks", count: bottlenecks.length, active: section === "bottlenecks" || section === "detail" },
+              { href: "/open-science/hypotheses", label: "Hypotheses & Lab", count: ideas.length, active: section === "hypotheses" },
+              { href: "/open-science/oer", label: "Open Educational Resources (OER)", count: resources.length, active: section === "oer" },
+            ] as const
+          ).map((item) => (
+            <Link
+              key={item.href}
+              href={item.href}
+              aria-current={item.active ? "page" : undefined}
+              className={`inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm ${
+                item.active
+                  ? "border-primary bg-primary/10 text-foreground"
+                  : "border-border text-muted-foreground hover:text-foreground hover:bg-muted/60"
+              }`}
+            >
+              {item.label}
+              <span className="text-xs tabular-nums text-muted-foreground">({item.count})</span>
+            </Link>
+          ))}
+        </nav>
 
-          {/* TAB 1: SOTA BOTTLENECKS */}
-          <TabsContent value="bottlenecks" className="space-y-4">
+        <div className="space-y-6">
+          {section === "detail" && (
+            <BottleneckDetail
+              bottleneck={selectedBottleneck}
+              loading={loadingBottlenecks}
+              onUpvote={(id) => upvoteBottleneckMutation.mutate(id)}
+              onFormulate={handleLaunchHypothesisFromBottleneck}
+            />
+          )}
+
+          {section === "bottlenecks" && (
+          <div className="space-y-4">
             <div className="flex flex-wrap items-center gap-2">
               {domains.map((dom) => (
                 <Button
@@ -557,60 +701,29 @@ export function OpenSciencePage() {
               </Card>
             ) : (
               <div className="grid gap-4 md:grid-cols-2">
-                {filteredBottlenecks.map((bn) => {
-                  const approaches = Array.isArray(bn.currentApproaches) ? (bn.currentApproaches as string[]) : [];
-                  const questions = Array.isArray(bn.openQuestions) ? (bn.openQuestions as string[]) : [];
-                  return (
+                {filteredBottlenecks.map((bn) => (
                     <Card key={bn.id} className="border-amber-500/25 bg-card/60 flex flex-col justify-between">
-                      <CardHeader className="pb-2">
-                        <div className="flex items-center justify-between gap-2 flex-wrap mb-1">
-                          <Badge variant="outline" className="border-amber-500/40 text-amber-400 text-xs">
-                            {bn.domain}
-                          </Badge>
-                          <div className="flex items-center gap-1.5">
-                            {bn.source === "nextgen_extracted" && (
-                              <Badge variant="secondary" className="text-[10px]">Course Extracted</Badge>
-                            )}
+                      <Link
+                        href={`/open-science/bottlenecks/${bn.id}`}
+                        className="block flex-1 rounded-t-xl hover:bg-amber-500/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <CardHeader className="pb-2">
+                          <div className="flex items-center justify-between gap-2 flex-wrap mb-1">
+                            <Badge variant="outline" className="border-amber-500/40 text-amber-400 text-xs">
+                              {bn.domain}
+                            </Badge>
                             <Badge variant="outline" className="text-[10px] uppercase">{bn.status}</Badge>
                           </div>
-                        </div>
-                        <CardTitle className="text-lg leading-snug">{bn.title}</CardTitle>
-                        {bn.topicId && bn.topicTitle && (
-                          <Link href={`/rabbit-hole?topic=${bn.topicId}`}>
-                            <span className="text-xs text-primary hover:underline inline-flex items-center gap-1 cursor-pointer mt-1">
-                              <Compass className="h-3 w-3" />
-                              Course: {bn.topicTitle}
-                            </span>
-                          </Link>
-                        )}
-                      </CardHeader>
-                      <CardContent className="space-y-3 text-sm">
-                        <p className="text-muted-foreground">{bn.description}</p>
-                        <div className="p-2.5 rounded-md bg-amber-500/10 border border-amber-500/20 text-xs">
-                          <strong className="text-amber-400">Why solving this matters: </strong>
-                          <span className="text-foreground/90">{bn.whyItMatters}</span>
-                        </div>
-                        {approaches.length > 0 && (
-                          <div>
-                            <p className="text-xs font-semibold text-muted-foreground mb-1">Current SOTA Approaches:</p>
-                            <ul className="list-disc list-inside text-xs text-muted-foreground space-y-0.5">
-                              {approaches.slice(0, 3).map((a, i) => (
-                                <li key={i}>{a}</li>
-                              ))}
-                            </ul>
-                          </div>
-                        )}
-                        {questions.length > 0 && (
-                          <div>
-                            <p className="text-xs font-semibold text-primary mb-1">Open Frontier Questions:</p>
-                            <ul className="list-disc list-inside text-xs text-foreground/85 space-y-0.5">
-                              {questions.slice(0, 2).map((q, i) => (
-                                <li key={i}>{q}</li>
-                              ))}
-                            </ul>
-                          </div>
-                        )}
-                      </CardContent>
+                          <CardTitle className="text-lg leading-snug">{bn.title}</CardTitle>
+                        </CardHeader>
+                        <CardContent className="space-y-2 text-sm">
+                          <p className="text-muted-foreground line-clamp-3">{bn.description}</p>
+                          <p className="text-xs text-muted-foreground line-clamp-2">
+                            <strong className="text-amber-400">Why it matters: </strong>
+                            {bn.whyItMatters}
+                          </p>
+                        </CardContent>
+                      </Link>
                       <CardFooter className="pt-3 border-t border-border/40 flex items-center justify-between gap-2">
                         <Button
                           size="sm"
@@ -632,14 +745,14 @@ export function OpenSciencePage() {
                         </Button>
                       </CardFooter>
                     </Card>
-                  );
-                })}
+                ))}
               </div>
             )}
-          </TabsContent>
+          </div>
+          )}
 
-          {/* TAB 2: HYPOTHESES & PEER REVIEW LAB */}
-          <TabsContent value="hypotheses" className="space-y-4">
+          {section === "hypotheses" && (
+          <div className="space-y-4">
             <div className="flex items-center gap-2 max-w-md">
               <Search className="h-4 w-4 text-muted-foreground" />
               <Input
@@ -846,10 +959,11 @@ export function OpenSciencePage() {
                 })}
               </div>
             )}
-          </TabsContent>
+          </div>
+          )}
 
-          {/* TAB 3: OER RESOURCE COMMONS */}
-          <TabsContent value="commons" className="space-y-4">
+          {section === "oer" && (
+          <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2 flex-1">
                 <div className="relative flex-1 max-w-sm">
@@ -877,12 +991,12 @@ export function OpenSciencePage() {
                 <DialogTrigger asChild>
                   <Button size="sm" variant="outline" className="gap-1.5">
                     <Plus className="h-4 w-4" />
-                    Add OER Resource
+                    Add an OER resource
                   </Button>
                 </DialogTrigger>
                 <DialogContent className="sm:max-w-[480px]">
                   <DialogHeader>
-                    <DialogTitle>Contribute to Open Educational Resource Commons</DialogTitle>
+                    <DialogTitle>Contribute an Open Educational Resource (OER)</DialogTitle>
                   </DialogHeader>
                   <form onSubmit={handleResourceSubmit} className="space-y-3 pt-2">
                     <div>
@@ -973,8 +1087,9 @@ export function OpenSciencePage() {
                 ))}
               </div>
             )}
-          </TabsContent>
-        </Tabs>
+          </div>
+          )}
+        </div>
       </div>
     </AppLayout>
   );
