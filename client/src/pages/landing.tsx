@@ -174,7 +174,9 @@ export function LandingPage() {
                   <p className="text-xs uppercase tracking-[0.25em] text-muted-foreground mb-3">
                     The word behind the platform
                   </p>
-                  <h2 className="text-3xl md:text-5xl font-bold tracking-tight mb-3 break-words">
+                  {/* Below md, scale just under the card's content width so the
+                      word stays one line on phones (text-3xl drops the final s). */}
+                  <h2 className="text-[clamp(1.15rem,calc(9.18vw-10.5px),1.875rem)] md:text-5xl font-bold tracking-tight mb-3 break-words">
                     Synaptodendrogenesis
                   </h2>
                   <p className="text-lg md:text-xl font-medium mb-6">The essence of your journey in Synapse.</p>
