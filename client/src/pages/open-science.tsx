@@ -641,7 +641,7 @@ export function OpenSciencePage() {
           </div>
         </div>
 
-        <nav className="flex flex-wrap gap-2" aria-label="Open science sections">
+        <nav className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap" aria-label="Open science sections">
           {(
             [
               { href: "/open-science/bottlenecks", label: "SOTA Bottlenecks", count: bottlenecks.length, active: section === "bottlenecks" || section === "detail" },
@@ -653,14 +653,14 @@ export function OpenSciencePage() {
               key={item.href}
               href={item.href}
               aria-current={item.active ? "page" : undefined}
-              className={`inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm ${
+              className={`flex w-full max-w-full items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm sm:w-auto sm:justify-start ${
                 item.active
                   ? "border-primary bg-primary/10 text-foreground"
                   : "border-border text-muted-foreground hover:text-foreground hover:bg-muted/60"
               }`}
             >
-              {item.label}
-              <span className="text-xs tabular-nums text-muted-foreground">({item.count})</span>
+              <span className="min-w-0 whitespace-normal text-left">{item.label}</span>
+              <span className="shrink-0 text-xs tabular-nums text-muted-foreground">({item.count})</span>
             </Link>
           ))}
         </nav>
