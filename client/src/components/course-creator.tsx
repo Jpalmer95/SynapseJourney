@@ -1,8 +1,9 @@
 import { useState, useEffect, useRef } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Target, Loader2, Sparkles, Rocket, BookOpen, Compass, ChevronDown, ChevronUp, Wand2, Combine, X, MessageSquare, MapPin } from "lucide-react";
+import { Target, Loader2, Sparkles, Rocket, BookOpen, Compass, ChevronDown, ChevronUp, Wand2, Combine, X, MessageSquare, MapPin, Briefcase, Atom } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
@@ -82,6 +83,10 @@ export function CourseCreator({ onStart, launchRequest }: CourseCreatorProps) {
   const [showOpenAgentStudio, setShowOpenAgentStudio] = useState(false);
   const [length, setLength] = useState<CourseLength>("quick");
   const [level, setLevel] = useState<TechnicalLevel>("intermediate");
+  const [firstPrinciplesOnly, setFirstPrinciplesOnly] = useState(false);
+  const [jitStyle, setJitStyle] = useState<"challenge" | "role_prep">("challenge");
+  const [rolePrepMode, setRolePrepMode] = useState<"interview" | "new_role">("interview");
+  const [jobDescription, setJobDescription] = useState("");
   const [suggestions, setSuggestions] = useState<ExploreSuggestion[]>([]);
   const [selectedSuggestion, setSelectedSuggestion] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -133,14 +138,18 @@ export function CourseCreator({ onStart, launchRequest }: CourseCreatorProps) {
         goalText,
         courseLength: length,
         technicalLevel: level,
+        rolePrepMode: jitStyle === "role_prep" ? rolePrepMode : undefined,
+        jobDescription: jitStyle === "role_prep" && jobDescription.trim() ? jobDescription.trim() : undefined,
+        archetype: firstPrinciplesOnly ? "first_principles" : undefined,
       });
       return res.json();
     },
     onSuccess: (data) => {
       invalidate();
-      toast({ title: "Goal path ready", description: `Built a practical path for: ${data.topic?.title || "your goal"}` });
+      toast({ title: jitStyle === "role_prep" ? "Role prep sprint ready" : "Goal path ready", description: `Built: ${data.topic?.title || "your sprint"}` });
       if (data.topic) onStart(data.topic, data.category);
       setInput("");
+      setJobDescription("");
     },
     onError: (err: any) => handleError(err, "Try again with a clearer goal."),
   });
@@ -152,6 +161,7 @@ export function CourseCreator({ onStart, launchRequest }: CourseCreatorProps) {
         courseLength: length,
         technicalLevel: level,
         interestFocus: interestFocus.trim() || undefined,
+        archetype: firstPrinciplesOnly ? "first_principles" : undefined,
       });
       return res.json();
     },
@@ -511,18 +521,80 @@ export function CourseCreator({ onStart, launchRequest }: CourseCreatorProps) {
             ) : (
               /* Goal (Mode 1) / Linear Custom Course (Mode 2) input */
               <form
-                className="space-y-2"
+                className="space-y-2.5"
                 onSubmit={(e) => {
                   e.preventDefault();
                   if (!isPending) submit();
                 }}
               >
+                {mode === "goal" && (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="inline-flex items-center rounded-lg border border-border/70 bg-muted/30 p-0.5 gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setJitStyle("challenge")}
+                        className={`text-[11px] px-2.5 py-1 rounded-md transition-colors inline-flex items-center gap-1 ${
+                          jitStyle === "challenge"
+                            ? "bg-background text-foreground font-medium shadow-sm"
+                            : "text-muted-foreground hover:text-foreground"
+                        }`}
+                        data-testid="jit-style-challenge"
+                      >
+                        <Target className="h-3 w-3" />
+                        Quick Challenge
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setJitStyle("role_prep")}
+                        className={`text-[11px] px-2.5 py-1 rounded-md transition-colors inline-flex items-center gap-1 ${
+                          jitStyle === "role_prep"
+                            ? "bg-background text-foreground font-medium shadow-sm"
+                            : "text-muted-foreground hover:text-foreground"
+                        }`}
+                        data-testid="jit-style-role-prep"
+                      >
+                        <Briefcase className="h-3 w-3" />
+                        Job Description / Role Prep
+                      </button>
+                    </div>
+
+                    {jitStyle === "role_prep" && (
+                      <div className="flex items-center gap-1">
+                        {(
+                          [
+                            { id: "interview", label: "Interview Sprint" },
+                            { id: "new_role", label: "First 30 Days On-the-Job" },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setRolePrepMode(opt.id)}
+                            className={`rounded-full border px-2.5 py-0.5 text-[11px] transition-colors ${
+                              rolePrepMode === opt.id
+                                ? "border-amber-500/60 bg-amber-500/15 text-foreground font-medium"
+                                : "border-border/60 text-muted-foreground hover:text-foreground"
+                            }`}
+                            data-testid={`role-prep-lens-${opt.id}`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 <div className="flex flex-col sm:flex-row gap-2">
                   <Input
                     ref={mainInputRef}
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
-                    placeholder={meta.placeholder}
+                    placeholder={
+                      mode === "goal" && jitStyle === "role_prep"
+                        ? "Target Role or Company (e.g. Senior Photonics Engineer, Applied AI Systems Architect)"
+                        : meta.placeholder
+                    }
                     className="h-9 text-sm flex-1"
                     data-testid="input-course-creator"
                   />
@@ -536,6 +608,17 @@ export function CourseCreator({ onStart, launchRequest }: CourseCreatorProps) {
                     />
                   )}
                 </div>
+
+                {mode === "goal" && jitStyle === "role_prep" && (
+                  <Textarea
+                    value={jobDescription}
+                    onChange={(e) => setJobDescription(e.target.value)}
+                    placeholder="Optional: paste the job description, required stack, or interview rubric (up to 6,000 chars). Skills you already mastered on your 3D Map will be recognized and skipped!"
+                    rows={3}
+                    className="text-xs bg-background"
+                    data-testid="textarea-jit-job-description"
+                  />
+                )}
               </form>
             )}
 
@@ -582,6 +665,22 @@ export function CourseCreator({ onStart, launchRequest }: CourseCreatorProps) {
                   ))}
                 </div>
               </div>
+              {(mode === "goal" || mode === "custom") && (
+                <button
+                  type="button"
+                  onClick={() => setFirstPrinciplesOnly((v) => !v)}
+                  title="Strip away trivia & filler — generate ONLY core axioms, governing equations, generative consequences, and boundary conditions"
+                  className={`rounded-full border px-2.5 py-0.5 text-[11px] transition-colors inline-flex items-center gap-1 ${
+                    firstPrinciplesOnly
+                      ? "border-cyan-500/60 bg-cyan-500/15 text-cyan-400 font-medium"
+                      : "border-border/60 text-muted-foreground hover:text-foreground"
+                  }`}
+                  data-testid="toggle-first-principles-gen"
+                >
+                  <Atom className="h-3 w-3" />
+                  First Principles Only
+                </button>
+              )}
               <div className="flex-1" />
               <Button
                 type="button"

@@ -42,7 +42,7 @@ const chatMessageSchema = z.object({
   message: z.string().min(1).max(10000),
   topicId: z.number().int().positive().optional(),
   unitTitle: z.string().max(300).optional(),
-  depthMode: z.enum(["survey", "standard", "deep", "speed_run"]).optional(),
+  depthMode: z.enum(["survey", "standard", "deep", "speed_run", "first_principles"]).optional(),
   history: z.array(z.object({
     role: z.enum(["user", "assistant"]),
     content: z.string(),
@@ -119,6 +119,8 @@ app.post("/api/ai/chat", isAuthenticated, async (req: any, res: Response) => {
         ? "ACTIVE DEPTH MODE: DEEP (First-Principles & Frontier Rigor). Do not hand-wave. Use precise notation, derive steps from first principles, highlight assumptions, boundary conditions, failure regimes, and frontier trade-offs."
         : depthMode === "speed_run"
         ? "ACTIVE DEPTH MODE: SPEED (High-Velocity Generalist). Be ultra-dense, zero-fluff, high-signal. Lead with the 80/20 structural invariant, crisp bullet takeaways, and sharp active-recall checks."
+        : depthMode === "first_principles"
+        ? "ACTIVE DEPTH MODE: FIRST PRINCIPLES (Axioms & Invariants Only). Strip away trivia and secondary frameworks. Reason strictly from irreducible axioms, conservation laws, governing equations (with symbol gloss + limiting cases), and explicit boundary conditions where assumptions break."
         : "ACTIVE DEPTH MODE: STANDARD (Balanced). Combine clear intuition with concrete mechanisms, worked examples, and practical trade-offs.";
     topicContext += `\n${depthInstruction}\n`;
     try {

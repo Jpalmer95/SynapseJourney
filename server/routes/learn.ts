@@ -20,18 +20,18 @@ import {
   computeNextRefreshDue,
 } from "@shared/provenance";
 
-const depthModes = ["survey", "standard", "deep", "speed_run", "goal"] as const;
+const depthModes = ["survey", "standard", "deep", "speed_run", "first_principles", "goal"] as const;
 const tutorModes = ["direct", "socratic", "feynman"] as const;
 const contentViews = ["full", "skim"] as const;
 
 const globalPrefsSchema = z.object({
-  defaultDepthMode: z.enum(["survey", "standard", "deep", "speed_run"]).optional(),
+  defaultDepthMode: z.enum(["survey", "standard", "deep", "speed_run", "first_principles"]).optional(),
   preferredTutorMode: z.enum(tutorModes).optional(),
   defaultContentView: z.enum(contentViews).optional(),
 });
 
 const topicPrefsSchema = z.object({
-  depthMode: z.enum(["survey", "standard", "deep", "speed_run"]).optional(),
+  depthMode: z.enum(["survey", "standard", "deep", "speed_run", "first_principles"]).optional(),
   tutorMode: z.enum(tutorModes).optional(),
   contentView: z.enum(contentViews).optional(),
   paceMode: z.enum(["fast_track", "balanced", "rigorous"]).optional(),
@@ -39,16 +39,19 @@ const topicPrefsSchema = z.object({
 });
 
 const goalSchema = z.object({
-  goalText: z.string().min(5).max(500),
+  goalText: z.string().min(5).max(6000),
   topicTitle: z.string().min(2).max(120).optional(),
   categoryId: z.number().int().positive().optional(),
   courseLength: z.enum(["quick", "standard", "deep"]).optional(),
   technicalLevel: z.enum(["beginner", "intermediate", "advanced", "expert"]).optional(),
   /** Force the agent-context section on/off; defaults to the isTechnicalGoal heuristic */
   includeAgentContext: z.boolean().optional(),
+  /** Optional Job Description / Role Prep mode inside JIT */
+  rolePrepMode: z.enum(["interview", "new_role"]).optional(),
+  jobDescription: z.string().max(6000).optional(),
   /** Course shape; defaults to rapid_bootstrap for goals */
   archetype: z
-    .enum(["rapid_bootstrap", "focused_skill", "foundation", "deep_dive", "frontier_survey", "cross_domain", "case_studio"])
+    .enum(["rapid_bootstrap", "focused_skill", "foundation", "deep_dive", "frontier_survey", "cross_domain", "case_studio", "first_principles"])
     .optional(),
 });
 
@@ -283,14 +286,31 @@ export function registerLearnRoutes(app: Express) {
         return res.status(400).json({ error: "Invalid goal", details: parsed.error.flatten() });
       }
 
-      const { goalText, topicTitle, categoryId, courseLength, technicalLevel, includeAgentContext, archetype } = parsed.data;
+      const { goalText, topicTitle, categoryId, courseLength, technicalLevel, includeAgentContext, rolePrepMode, jobDescription, archetype } = parsed.data;
 
-      // Derive a short topic title from the goal if not provided
-      const title =
+      // Derive a short topic title from the goal or role prep if not provided
+      const baseTitle =
         topicTitle ||
         (goalText.length > 80 ? goalText.slice(0, 77) + "…" : goalText).replace(/^I want to /i, "").replace(/^Learn /i, "");
+      const title =
+        rolePrepMode === "interview" && !topicTitle
+          ? `Interview Sprint: ${baseTitle}`.slice(0, 110)
+          : rolePrepMode === "new_role" && !topicTitle
+            ? `First 30 Days: ${baseTitle}`.slice(0, 110)
+            : baseTitle;
 
-      const description = `Goal-oriented path: ${goalText}`;
+      const jdExcerpt = jobDescription?.trim() ? `\n\nPASTED JOB DESCRIPTION / ROLE REQUIREMENTS:\n${jobDescription.trim().slice(0, 4500)}` : "";
+      const roleLensInstruction =
+        rolePrepMode === "interview"
+          ? "ROLE PREP LENS — INTERVIEW SPRINT: Focus strictly on high-signal interview questions, architectural/domain mental models, technical/case drills, failure modes interviewers probe, and smart questions to ask the panel. Skip skills the learner already mastered on their 3D Knowledge Web."
+          : rolePrepMode === "new_role"
+            ? "ROLE PREP LENS — FIRST 30 DAYS ON THE JOB: Focus on practical day-one workflows, core domain jargon/acronyms from the JD, architecture patterns, key metrics, and common early-tenure pitfalls. Skip concepts the learner already knows."
+            : "";
+
+      const effectiveGoalPrompt = [goalText.trim(), roleLensInstruction, jdExcerpt].filter(Boolean).join("\n");
+      const description = rolePrepMode
+        ? `${rolePrepMode === "interview" ? "Interview prep sprint" : "New-role ramp-up"}: ${goalText.slice(0, 220)}`
+        : `Goal-oriented path: ${goalText.slice(0, 240)}`;
 
       // BYOC: learner's Settings keys first (xAI / Gemini / OpenRouter / HF / Ollama / LM Studio), then platform pool
       const profile = await storage.getUserProfile(userId);
@@ -332,7 +352,7 @@ export function registerLearnRoutes(app: Express) {
         try {
           units = await generateLessonOutline(topic.id, topic.title, description, {
             learningIntent: "goal",
-            goalDescription: goalText,
+            goalDescription: effectiveGoalPrompt,
             courseLength: courseLength || "quick", // goals default to tight paths
             technicalLevel: technicalLevel || (profile?.technicalLevel as any) || "intermediate",
             includeAgentContext: wantAgentContext,
@@ -1036,11 +1056,11 @@ export function registerLearnRoutes(app: Express) {
     subject: z.string().min(3).max(200),
     courseLength: z.enum(["quick", "standard", "deep"]).default("standard"),
     technicalLevel: z.enum(["beginner", "intermediate", "advanced", "expert"]).default("intermediate"),
-    learningIntent: z.enum(["survey", "standard", "deep", "speed_run"]).default("standard"),
+    learningIntent: z.enum(["survey", "standard", "deep", "speed_run", "first_principles"]).default("standard"),
     categoryId: z.number().int().positive().optional(),
     interestFocus: z.string().max(240).optional(),
     archetype: z
-      .enum(["rapid_bootstrap", "focused_skill", "foundation", "deep_dive", "frontier_survey", "cross_domain"])
+      .enum(["rapid_bootstrap", "focused_skill", "foundation", "deep_dive", "frontier_survey", "cross_domain", "case_studio", "first_principles"])
       .optional(),
   });
 
@@ -1084,12 +1104,12 @@ export function registerLearnRoutes(app: Express) {
       if (units.length === 0) {
         try {
           units = await generateLessonOutline(topic.id, topic.title, topic.description || "", {
-            learningIntent,
+            learningIntent: learningIntent === "first_principles" ? "deep" : learningIntent,
             courseLength,
             technicalLevel,
             createdByUserId: userId,
             userConfig,
-            archetype,
+            archetype: archetype || (learningIntent === "first_principles" ? "first_principles" : undefined),
             interestFocus,
           });
         } catch (genErr: any) {
@@ -2062,6 +2082,159 @@ Respond with ONLY a JSON array of 2 objects:
     } catch (error: any) {
       console.error("Error creating portfolio artifact:", error);
       res.status(500).json({ error: "Failed to create portfolio artifact" });
+    }
+  });
+
+  // ── Course Knowledge Aids: Searchable TOC, Smart Dictionary & First Principles ──
+  app.get("/api/learn/topics/:topicId/aids", optionalAuth, async (req: any, res: Response) => {
+    try {
+      const topicId = parseInt(req.params.topicId, 10);
+      if (Number.isNaN(topicId) || topicId <= 0) {
+        return res.status(400).json({ error: "Invalid topicId" });
+      }
+      const { getCourseKnowledgeAids } = await import("../course-aids");
+      const aids = await getCourseKnowledgeAids(storage, topicId);
+      if (!aids) return res.status(404).json({ error: "Topic not found" });
+      res.json(aids);
+    } catch (error: any) {
+      console.error("Error loading course knowledge aids:", error);
+      res.status(500).json({ error: "Failed to load course knowledge aids" });
+    }
+  });
+
+  app.post("/api/learn/topics/:topicId/glossary/generate", isAuthenticated, async (req: any, res: Response) => {
+    try {
+      const userId = req.user.claims.sub;
+      const topicId = parseInt(req.params.topicId, 10);
+      if (Number.isNaN(topicId) || topicId <= 0) {
+        return res.status(400).json({ error: "Invalid topicId" });
+      }
+      const profile = await storage.getUserProfile(userId);
+      const userConfig = providerConfigFromProfile(profile);
+      const { generateAiSmartDictionary } = await import("../course-aids");
+      const result = await generateAiSmartDictionary(storage, topicId, userConfig);
+      res.json(result);
+    } catch (error: any) {
+      const msg = error?.message || String(error);
+      if (msg.includes("BYOC_REQUIRED") || msg.includes("INSUFFICIENT_CREDITS")) {
+        return res.status(402).json({ error: "BYOC_REQUIRED", message: msg });
+      }
+      console.error("Error generating Smart Dictionary:", error);
+      res.status(500).json({ error: msg || "Failed to generate Smart Dictionary" });
+    }
+  });
+
+  app.post("/api/learn/topics/:topicId/glossary/lookup", isAuthenticated, async (req: any, res: Response) => {
+    try {
+      const userId = req.user.claims.sub;
+      const topicId = parseInt(req.params.topicId, 10);
+      if (Number.isNaN(topicId) || topicId <= 0) {
+        return res.status(400).json({ error: "Invalid topicId" });
+      }
+      const parsed = z
+        .object({
+          term: z.string().min(2).max(90),
+          contextSnippet: z.string().max(500).optional(),
+        })
+        .safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: "Invalid lookup term" });
+      }
+      const profile = await storage.getUserProfile(userId);
+      const userConfig = providerConfigFromProfile(profile);
+      const { lookupOrCreateGlossaryTerm } = await import("../course-aids");
+      const result = await lookupOrCreateGlossaryTerm(
+        storage,
+        topicId,
+        parsed.data.term,
+        userConfig,
+        parsed.data.contextSnippet,
+      );
+      res.json(result);
+    } catch (error: any) {
+      const msg = error?.message || String(error);
+      if (msg.includes("BYOC_REQUIRED") || msg.includes("INSUFFICIENT_CREDITS")) {
+        return res.status(402).json({ error: "BYOC_REQUIRED", message: msg });
+      }
+      console.error("Error looking up Smart Dictionary term:", error);
+      res.status(500).json({ error: msg || "Failed to define term" });
+    }
+  });
+
+  app.post("/api/learn/topics/:topicId/first-principles/generate", isAuthenticated, async (req: any, res: Response) => {
+    try {
+      const userId = req.user.claims.sub;
+      const topicId = parseInt(req.params.topicId, 10);
+      if (Number.isNaN(topicId) || topicId <= 0) {
+        return res.status(400).json({ error: "Invalid topicId" });
+      }
+      const profile = await storage.getUserProfile(userId);
+      const userConfig = providerConfigFromProfile(profile);
+      const { generateAiFirstPrinciplesSheet } = await import("../course-aids");
+      const result = await generateAiFirstPrinciplesSheet(storage, topicId, userConfig);
+      res.json(result);
+    } catch (error: any) {
+      const msg = error?.message || String(error);
+      if (msg.includes("BYOC_REQUIRED") || msg.includes("INSUFFICIENT_CREDITS")) {
+        return res.status(402).json({ error: "BYOC_REQUIRED", message: msg });
+      }
+      console.error("Error generating First Principles sheet:", error);
+      res.status(500).json({ error: msg || "Failed to distill First Principles sheet" });
+    }
+  });
+
+  // ── Adaptive Career & Frontier Role Trajectory Recommender ────────────────
+  app.get("/api/learn/career-profile", isAuthenticated, async (req: any, res: Response) => {
+    try {
+      const userId = req.user.claims.sub;
+      const { getUserCareerProfile, CAREER_HORIZON_OPTIONS } = await import("../career-recommender");
+      const profile = await getUserCareerProfile(userId);
+      res.json({ profile, horizonOptions: CAREER_HORIZON_OPTIONS });
+    } catch (error: any) {
+      console.error("Error fetching career profile:", error);
+      res.status(500).json({ error: "Failed to fetch career profile" });
+    }
+  });
+
+  app.put("/api/learn/career-profile", isAuthenticated, async (req: any, res: Response) => {
+    try {
+      const userId = req.user.claims.sub;
+      const parsed = z
+        .object({
+          interests: z.array(z.string().min(1).max(80)).max(24).optional(),
+          curiositiesText: z.string().max(4000).optional(),
+          targetHorizons: z.array(z.string().min(1).max(60)).max(12).optional(),
+          resumeFilename: z.string().max(160).nullable().optional(),
+          resumeText: z.string().max(25000).nullable().optional(),
+        })
+        .safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: "Invalid career profile payload", details: parsed.error.flatten() });
+      }
+      const { saveUserCareerProfile, CAREER_HORIZON_OPTIONS } = await import("../career-recommender");
+      const profile = await saveUserCareerProfile(userId, parsed.data);
+      res.json({ profile, horizonOptions: CAREER_HORIZON_OPTIONS });
+    } catch (error: any) {
+      console.error("Error saving career profile:", error);
+      res.status(500).json({ error: "Failed to save career profile" });
+    }
+  });
+
+  app.post("/api/learn/career-recommendations", isAuthenticated, async (req: any, res: Response) => {
+    try {
+      const userId = req.user.claims.sub;
+      const profile = await storage.getUserProfile(userId);
+      const userConfig = providerConfigFromProfile(profile);
+      const { generateCareerRecommendations } = await import("../career-recommender");
+      const recommendations = await generateCareerRecommendations(storage, userId, userConfig);
+      res.json({ recommendations });
+    } catch (error: any) {
+      const msg = error?.message || String(error);
+      if (msg.includes("BYOC_REQUIRED") || msg.includes("INSUFFICIENT_CREDITS")) {
+        return res.status(402).json({ error: "BYOC_REQUIRED", message: msg });
+      }
+      console.error("Error generating career recommendations:", error);
+      res.status(500).json({ error: msg || "Failed to generate role recommendations" });
     }
   });
 }

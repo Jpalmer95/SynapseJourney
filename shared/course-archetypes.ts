@@ -21,7 +21,8 @@ export type CourseArchetype =
   | "deep_dive"
   | "frontier_survey"
   | "cross_domain"
-  | "case_studio";
+  | "case_studio"
+  | "first_principles";
 
 export type PlannerIntent = "survey" | "standard" | "deep" | "speed_run" | "goal";
 export type PlannerLength = "quick" | "standard" | "deep";
@@ -273,6 +274,35 @@ export const ARCHETYPES: Record<CourseArchetype, ArchetypeSpec> = {
     sectionNotes:
       "Never write vague management platitudes. State the exact quantitative identity or strategic mechanism, walk through a worked numerical model or real balance-sheet/unit-economics case with numbers carried through, and highlight the second-order trade-offs.",
     hasCapstone: true,
+  },
+
+  first_principles: {
+    id: "first_principles",
+    label: "First Principles (Axioms & Invariants)",
+    promise: "Ultra-stripped-down core philosophies, governing equations, and invariants you can re-derive the rest of the field from.",
+    bestFor:
+      "Building durable 'forever knowledge': distilling any science, engineering, or conceptual field to its 4–7 irreducible laws, limiting cases, and boundary conditions.",
+    learningIntent: "deep",
+    courseLength: "quick",
+    units: [4, 7],
+    tiers: [2, 3],
+    tierShape: ["Irreducible Axioms", "Governing Laws & Equations", "Generative Consequences & Limits"],
+    sectionBudget: {
+      wordsPerSection: [160, 260],
+      conceptSections: [2, 3],
+      takeaways: 4,
+      resources: [2, 3],
+      requiresWorkedExample: true,
+      quizQuestions: [3, 5],
+    },
+    minutesPerUnit: [10, 18],
+    oerPolicy:
+      "Only canonical primary sources, foundational lectures (Feynman Lectures, MIT OCW, Stanford, arXiv seminal papers), or classic textbook chapters. Zero fluff or secondary blog summaries.",
+    plannerNotes:
+      "Strip away historical trivia, taxonomy memorization, and superficial frameworks. Every unit must isolate ONE irreducible axiom, conservation law, trade-off invariant, or governing equation that unlocks downstream thinking across the entire field. Sequence strictly from most fundamental invariant outward to emergent consequences and boundary regimes where the law breaks.",
+    sectionNotes:
+      "Ultra-dense, axiomatic, zero filler. Organize the concept with explicit headings: '## Irreducible Principle', '## Governing Law & Limiting Cases' (define every symbol + units + what happens at extremes), '## What Follows From This' (3–4 downstream phenomena), and '## Where It Breaks (Assumptions & Boundaries)'.",
+    hasCapstone: false,
   },
 };
 

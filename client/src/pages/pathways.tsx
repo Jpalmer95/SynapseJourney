@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import { 
@@ -16,6 +16,7 @@ import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { Link, useLocation } from "wouter";
 import { CreateCustomPathwayDialog } from "@/components/create-custom-pathway";
+import { CareerCompassCard } from "@/components/career-compass-card";
 
 interface Pathway {
   id: number;
@@ -104,6 +105,7 @@ export default function PathwaysPage() {
   const [trackType, setTrackType] = useState<"role_career" | "industry_frontier" | "classical_science" | "alt_degree_mba">("role_career");
   const [priorBackground, setPriorBackground] = useState("");
   const [dailyMinutes, setDailyMinutes] = useState(60);
+  const architectCardRef = useRef<HTMLDivElement>(null);
 
   const { data: pathways, isLoading: pathwaysLoading } = useQuery<Pathway[]>({
     queryKey: ["/api/pathways"],
@@ -209,7 +211,21 @@ export default function PathwaysPage() {
             </p>
           </motion.div>
 
+          {/* Adaptive Career & Frontier Trajectory Compass */}
+          <CareerCompassCard
+            onSelectRoadmapGoal={(goal, track) => {
+              setTargetGoal(goal);
+              setTrackType(track);
+              architectCardRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+              toast({
+                title: "Loaded into Roadmap Architect",
+                description: `Ready to build a full mastery roadmap for "${goal}" — click Architect Roadmap & Timeline.`,
+              });
+            }}
+          />
+
           {/* Role, Industry & Classical Mastery Roadmap Architect */}
+          <div ref={architectCardRef}>
           <Card
             className="mb-8 border-primary/30 bg-gradient-to-br from-primary/10 via-background to-cyan-500/5"
             data-testid="card-roadmap-architect"
@@ -338,6 +354,7 @@ export default function PathwaysPage() {
               </div>
             </CardContent>
           </Card>
+          </div>
 
           {/* Cross-Functional "Knowledge Chemistry" Signature */}
           {chemistry && chemistry.domainComposition.length > 0 && (

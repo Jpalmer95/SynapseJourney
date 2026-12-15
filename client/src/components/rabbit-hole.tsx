@@ -52,6 +52,8 @@ import {
   Clock,
   ShieldCheck,
   StickyNote,
+  BookMarked,
+  Atom,
 } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
@@ -86,6 +88,8 @@ import { PrerequisiteDiagnostic, type PrerequisiteStep } from "@/components/prer
 import { FeynmanBlankSheet } from "@/components/feynman-blank-sheet";
 import { SocraticSelfStudy } from "@/components/socratic-self-study";
 import { CourseScratchSheet } from "@/components/course-scratch-sheet";
+import { CourseIndexDictionary } from "@/components/course-index-dictionary";
+import { FirstPrinciplesPanel } from "@/components/first-principles-panel";
 import { buildCourseWordMonographHtml, triggerWordDownload } from "@/lib/word-export";
 import type { Topic, Category, LessonContent, NextGenContent } from "@shared/schema";
 
@@ -152,6 +156,11 @@ const DEPTH_MODES = [
     label: "Speed",
     hint: "Rapid review (quiz-first) — skims straight to key takeaways and active-recall quizzes",
   },
+  {
+    id: "first_principles",
+    label: "First Principles",
+    hint: "Ultra-stripped-down core axioms, governing equations, generative consequences, and boundary conditions",
+  },
 ] as const;
 
 const TUTOR_MODES = [
@@ -199,6 +208,12 @@ function parseUnitTierLabel(outline?: string | null): { cleanOutline: string; ti
 export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHoleProps) {
   const [showChat, setShowChat] = useState(false);
   const [showScratchSheet, setShowScratchSheet] = useState(false);
+  const [showCourseIndex, setShowCourseIndex] = useState(false);
+  const [indexInitialTab, setIndexInitialTab] = useState<"toc" | "dictionary">("toc");
+  const [indexInitialQuery, setIndexInitialQuery] = useState("");
+  const [indexContextSnippet, setIndexContextSnippet] = useState<string | undefined>();
+  const [pendingScrollAnchor, setPendingScrollAnchor] = useState<string | null>(null);
+  const [selectionPrompt, setSelectionPrompt] = useState<{ text: string; context: string } | null>(null);
   const [showSurveyFormalism, setShowSurveyFormalism] = useState(false);
   const [selectedUnit, setSelectedUnit] = useState<LessonUnit | null>(null);
   const [activeTab, setActiveTab] = useState("beginner");
@@ -506,17 +521,64 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
         ? "Intuition-first view: focuses on core stages, surfaces Takeaways, Analogies & Visual Maps up front, and tucks dense derivations behind a 1-click toggle."
         : intent === "speed_run"
         ? "High-velocity mode: adds a stage-jump bar on the outline and opens every lesson in Key Takeaways + Quiz-First active recall."
+        : intent === "first_principles"
+        ? "Axioms & invariants only: distills the course to its core philosophies, governing equations, limiting cases, and boundary conditions."
         : intent === "deep"
         ? "First-principles rigor: unlocks all stages, full derivations, worked examples, and auto-expands primary research literature."
         : "Balanced progression: all stages in linear order with full concepts, visual maps, analogies, worked examples, and quizzes.";
 
     toast({
-      title: `Depth set to ${intent === "speed_run" ? "Speed" : intent.charAt(0).toUpperCase() + intent.slice(1)}`,
+      title: `Depth set to ${
+        intent === "speed_run"
+          ? "Speed"
+          : intent === "first_principles"
+            ? "First Principles"
+            : intent.charAt(0).toUpperCase() + intent.slice(1)
+      }`,
       description: modeDesc,
     });
 
     await saveTopicPrefs({ depthMode: intent, contentView: nextView, paceMode: nextPace });
   };
+
+  // Cmd/Ctrl+K toggles the Course TOC & Smart Dictionary drawer
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setShowChat(false);
+        setShowScratchSheet(false);
+        setIndexInitialTab("toc");
+        setShowCourseIndex((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  // Track highlighted text inside an open lesson for 1-click "Define in Smart Dictionary"
+  useEffect(() => {
+    if (!selectedUnit) {
+      setSelectionPrompt(null);
+      return;
+    }
+    const onSelectionChange = () => {
+      const sel = window.getSelection();
+      const raw = sel?.toString().trim() || "";
+      if (raw.length >= 2 && raw.length <= 64 && raw.split(/\s+/).length <= 5 && !/[\n\r]/.test(raw)) {
+        const anchorText = sel?.anchorNode?.textContent?.trim().slice(0, 320) || raw;
+        setSelectionPrompt({ text: raw, context: anchorText });
+      } else {
+        setSelectionPrompt(null);
+      }
+    };
+    document.addEventListener("mouseup", onSelectionChange);
+    document.addEventListener("touchend", onSelectionChange);
+    return () => {
+      document.removeEventListener("mouseup", onSelectionChange);
+      document.removeEventListener("touchend", onSelectionChange);
+    };
+  }, [selectedUnit]);
 
   const generateQuiz = async () => {
     if (!selectedUnit) return;
@@ -916,6 +978,49 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
     },
   });
 
+  // Smoothly scroll to a matched heading/term after jumping from TOC or Smart Dictionary
+  useEffect(() => {
+    if (!pendingScrollAnchor || !selectedUnit) return;
+    const needle = pendingScrollAnchor.toLowerCase();
+    const timer = window.setTimeout(() => {
+      const candidates = Array.from(
+        document.querySelectorAll<HTMLElement>("main h1, main h2, main h3, main h4, main p, main li"),
+      );
+      const hit = candidates.find((el) => (el.textContent || "").toLowerCase().includes(needle));
+      if (hit) {
+        hit.scrollIntoView({ behavior: "smooth", block: "center" });
+        hit.classList.add("ring-2", "ring-primary/60", "rounded-md", "bg-primary/10", "transition-colors");
+        window.setTimeout(() => {
+          hit.classList.remove("ring-2", "ring-primary/60", "rounded-md", "bg-primary/10");
+        }, 2200);
+      }
+      setPendingScrollAnchor(null);
+    }, 320);
+    return () => window.clearTimeout(timer);
+  }, [pendingScrollAnchor, selectedUnit?.id, unitContent]);
+
+  const handleJumpToUnitFromIndex = useCallback(
+    (unitId: number, anchorText?: string) => {
+      const target = lessonData?.units?.find((u) => u.id === unitId);
+      if (!target) return;
+      if (target.locked) {
+        setActiveTab(target.difficulty);
+        toast({
+          title: "Unit locked",
+          description: `Complete earlier ${target.difficulty} prerequisites to unlock "${target.title}".`,
+        });
+        return;
+      }
+      setSelectedUnit(target);
+      setActiveTab(target.difficulty);
+      startLessonMutation.mutate(target.id);
+      if (anchorText) {
+        setPendingScrollAnchor(anchorText);
+      }
+    },
+    [lessonData?.units, startLessonMutation, toast],
+  );
+
   // Reset quiz and UI state whenever the selected unit changes
   useEffect(() => {
     if (selectedUnit) {
@@ -1284,6 +1389,28 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
               size="sm"
               onClick={() => {
                 setShowChat(false);
+                setShowScratchSheet(false);
+                setIndexInitialTab("toc");
+                setShowCourseIndex((v) => !v);
+              }}
+              className={cn(
+                "gap-1.5 shrink-0 text-xs",
+                showCourseIndex
+                  ? "border-primary/60 bg-primary/15 text-primary"
+                  : "border-primary/30 text-primary hover:bg-primary/10",
+              )}
+              title="Open searchable Course Table of Contents & Smart Dictionary (⌘K)"
+              data-testid="button-open-course-index-lesson"
+            >
+              <BookMarked className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">TOC &amp; Dict</span>
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setShowChat(false);
+                setShowCourseIndex(false);
                 setShowScratchSheet((v) => !v);
               }}
               className={cn(
@@ -1939,6 +2066,20 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
             ) : lessonContent ? (
               /* Standard & Playbook Lesson Content View */
               <div className="space-y-8 w-full min-w-0 max-w-full flex flex-col">
+                {depthMode === "first_principles" && (
+                  <FirstPrinciplesPanel
+                    topicId={topic.id}
+                    topicTitle={topic.title}
+                    onJumpToUnit={handleJumpToUnitFromIndex}
+                    onPracticeWithTutor={(prompt) => {
+                      setShowCourseIndex(false);
+                      setShowScratchSheet(false);
+                      setTutorMode("socratic");
+                      setChatInitialDraft(prompt);
+                      setShowChat(true);
+                    }}
+                  />
+                )}
                 {/* Listen Button / Audio Player */}
                 <div className="flex justify-center">
                   <TTSButton
@@ -2719,7 +2860,47 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
               }}
             />
           )}
+          {showCourseIndex && (
+            <CourseIndexDictionary
+              topicId={topic.id}
+              topicTitle={topic.title}
+              activeUnitId={selectedUnit.id}
+              initialTab={indexInitialTab}
+              initialQuery={indexInitialQuery}
+              initialContextSnippet={indexContextSnippet}
+              onJumpToUnit={handleJumpToUnitFromIndex}
+              onClose={() => {
+                setShowCourseIndex(false);
+                setIndexInitialQuery("");
+                setIndexContextSnippet(undefined);
+              }}
+            />
+          )}
         </AnimatePresence>
+
+        {/* Highlight-to-Define Floating Action Pill */}
+        {selectionPrompt && !showCourseIndex && (
+          <div className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-40">
+            <Button
+              type="button"
+              size="sm"
+              className="rounded-full shadow-lg gap-1.5 text-xs"
+              onClick={() => {
+                setIndexInitialTab("dictionary");
+                setIndexInitialQuery(selectionPrompt.text);
+                setIndexContextSnippet(selectionPrompt.context);
+                setShowChat(false);
+                setShowScratchSheet(false);
+                setShowCourseIndex(true);
+                setSelectionPrompt(null);
+              }}
+              data-testid="btn-highlight-define"
+            >
+              <BookMarked className="h-3.5 w-3.5" />
+              Define “{selectionPrompt.text.length > 26 ? `${selectionPrompt.text.slice(0, 24)}…` : selectionPrompt.text}” in course
+            </Button>
+          </div>
+        )}
       </motion.div>
     );
   }
@@ -2783,6 +2964,28 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
               size="sm"
               onClick={() => {
                 setShowChat(false);
+                setShowScratchSheet(false);
+                setIndexInitialTab("toc");
+                setShowCourseIndex((v) => !v);
+              }}
+              className={cn(
+                "h-9 gap-1.5 text-xs",
+                showCourseIndex
+                  ? "border-primary/60 bg-primary/15 text-primary"
+                  : "border-primary/30 text-primary hover:bg-primary/10",
+              )}
+              title="Open searchable Course Table of Contents & Smart Dictionary (⌘K)"
+              data-testid="button-open-course-index"
+            >
+              <BookMarked className="h-4 w-4" />
+              <span className="hidden sm:inline">TOC &amp; Dict</span>
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setShowChat(false);
+                setShowCourseIndex(false);
                 setShowScratchSheet((v) => !v);
               }}
               className={cn(
@@ -2972,6 +3175,9 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
                       <li>
                         <strong className="text-foreground">Speed:</strong> Built for rapid generalists — unlocks a quick stage-jump bar on the outline and opens lessons in Takeaways + Quiz-First active recall.
                       </li>
+                      <li>
+                        <strong className="text-foreground">First Principles:</strong> Ultra-stripped-down view isolating only the irreducible axioms, governing equations, limiting cases, and boundary conditions where assumptions break.
+                      </li>
                     </ul>
                     <p className="text-[10px] text-muted-foreground pt-1 border-t border-border/50">
                       Need more or fewer total units? Set <strong>Course Length</strong> (Quick 3–5 · Standard 8–12 · Deep 16–24) when creating a course, or click <strong>+ Depth Branch</strong> anytime to append new units.
@@ -2996,6 +3202,21 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
                 </div>
               </div>
             )}
+            {depthMode === "first_principles" && (
+              <FirstPrinciplesPanel
+                topicId={topic.id}
+                topicTitle={topic.title}
+                onJumpToUnit={handleJumpToUnitFromIndex}
+                onPracticeWithTutor={(prompt) => {
+                  setShowCourseIndex(false);
+                  setShowScratchSheet(false);
+                  setTutorMode("socratic");
+                  setChatInitialDraft(prompt);
+                  setShowChat(true);
+                }}
+              />
+            )}
+
             {coursePlan?.planJson?.recommendedOER && coursePlan.planJson.recommendedOER.length > 0 && (
               <div className="rounded-lg border border-border/60 bg-muted/30 p-3 space-y-2" data-testid="section-oer-links">
                 <div className="flex items-center gap-2 text-sm font-medium">
@@ -4022,6 +4243,21 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
               setShowScratchSheet(false);
               setChatInitialDraft(`Here are my scratch notes for "${topic.title}":\n\n${draft}\n\nHelp me organize, test, or expand on these ideas.`);
               setShowChat(true);
+            }}
+          />
+        )}
+        {showCourseIndex && (
+          <CourseIndexDictionary
+            topicId={topic.id}
+            topicTitle={topic.title}
+            initialTab={indexInitialTab}
+            initialQuery={indexInitialQuery}
+            initialContextSnippet={indexContextSnippet}
+            onJumpToUnit={handleJumpToUnitFromIndex}
+            onClose={() => {
+              setShowCourseIndex(false);
+              setIndexInitialQuery("");
+              setIndexContextSnippet(undefined);
             }}
           />
         )}
