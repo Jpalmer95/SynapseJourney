@@ -82,7 +82,7 @@ export function CourseCreator({ onStart, launchRequest }: CourseCreatorProps) {
   const [agentSummaryNote, setAgentSummaryNote] = useState("");
   const [showOpenAgentStudio, setShowOpenAgentStudio] = useState(false);
   const [length, setLength] = useState<CourseLength>("quick");
-  const [level, setLevel] = useState<TechnicalLevel>("intermediate");
+  const [level, setLevel] = useState<TechnicalLevel | null>(null);
   const [firstPrinciplesOnly, setFirstPrinciplesOnly] = useState(false);
   const [jitStyle, setJitStyle] = useState<"challenge" | "role_prep">("challenge");
   const [rolePrepMode, setRolePrepMode] = useState<"interview" | "new_role">("interview");
@@ -137,7 +137,7 @@ export function CourseCreator({ onStart, launchRequest }: CourseCreatorProps) {
       const res = await apiRequest("POST", "/api/learn/goal", {
         goalText,
         courseLength: length,
-        technicalLevel: level,
+        technicalLevel: level || undefined,
         rolePrepMode: jitStyle === "role_prep" ? rolePrepMode : undefined,
         jobDescription: jitStyle === "role_prep" && jobDescription.trim() ? jobDescription.trim() : undefined,
         archetype: firstPrinciplesOnly ? "first_principles" : undefined,
@@ -159,7 +159,7 @@ export function CourseCreator({ onStart, launchRequest }: CourseCreatorProps) {
       const res = await apiRequest("POST", "/api/learn/custom-course", {
         subject,
         courseLength: length,
-        technicalLevel: level,
+        technicalLevel: level || undefined,
         interestFocus: interestFocus.trim() || undefined,
         archetype: firstPrinciplesOnly ? "first_principles" : undefined,
       });
@@ -229,7 +229,7 @@ export function CourseCreator({ onStart, launchRequest }: CourseCreatorProps) {
         topicIds: fuseTopicIds,
         freeTexts: fuseFreeTexts,
         courseLength: length,
-        technicalLevel: level,
+        technicalLevel: level || undefined,
       });
       return res.json();
     },
@@ -645,14 +645,29 @@ export function CourseCreator({ onStart, launchRequest }: CourseCreatorProps) {
                   ))}
                 </div>
               </div>
-              <div className="flex items-center gap-1.5">
-                <span className="text-[11px] uppercase tracking-wide text-muted-foreground">Level</span>
-                <div className="flex gap-1">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="text-[11px] uppercase tracking-wide text-muted-foreground" title="Optional per-topic technical level">
+                  Level (opt)
+                </span>
+                <div className="flex gap-1 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => setLevel(null)}
+                    title="Auto-adapt to your 3D Knowledge Web & questions"
+                    className={`rounded-full border px-2 py-0.5 text-[11px] transition-colors ${
+                      level === null
+                        ? "border-primary/60 bg-primary/15 text-foreground"
+                        : "border-border/60 text-muted-foreground hover:text-foreground"
+                    }`}
+                    data-testid="level-auto"
+                  >
+                    Auto
+                  </button>
                   {LEVEL_OPTIONS.map((o) => (
                     <button
                       key={o.value}
                       type="button"
-                      onClick={() => setLevel(o.value)}
+                      onClick={() => setLevel(level === o.value ? null : o.value)}
                       className={`rounded-full border px-2 py-0.5 text-[11px] transition-colors ${
                         level === o.value
                           ? "border-primary/60 bg-primary/15 text-foreground"

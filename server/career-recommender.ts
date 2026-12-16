@@ -354,9 +354,8 @@ The global economy and technology landscape are accelerating rapidly (AI, roboti
 Analyze this learner's complete signal profile and surface 6 NON-OBVIOUS, high-alignment roles, industries, or trajectories — including roles they may have NEVER heard of that sit at the intersection of their unique curiosities, past experience, and 3D Knowledge Web.
 
 LEARNER SIGNAL PROFILE:
-- Technical Level: ${userProfile?.technicalLevel || "intermediate"}
 - Prior Experience Areas: ${(userProfile?.priorExperience || []).join(", ") || "(not specified)"}
-- Knowledge Chemistry Signature: ${chemistryTitle} (${chemistry?.collaborationSuperpower || ""})
+${userProfile?.ageRange && userProfile.ageRange !== "none" ? `- Optional Age Range Context: ${userProfile.ageRange}\n` : ""}- Knowledge Chemistry Signature: ${chemistryTitle} (${chemistry?.collaborationSuperpower || ""})
 - Active/Mastered Domains: ${topDomains.join(", ") || "(just getting started)"}
 - Rare Intersections Observed: ${(chemistry?.rareIntersections || []).map((r) => r.bridge).join("; ") || "(emerging)"}
 - Active Courses:

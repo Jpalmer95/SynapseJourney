@@ -133,19 +133,13 @@ interface ActiveDeviceFlowSession {
 }
 
 const ageRanges = [
+  { value: "none", label: "Prefer not to say (skip)" },
   { value: "under18", label: "Under 18" },
-  { value: "18-24", label: "18-24" },
-  { value: "25-34", label: "25-34" },
-  { value: "35-44", label: "35-44" },
-  { value: "45-54", label: "45-54" },
+  { value: "18-24", label: "18–24" },
+  { value: "25-34", label: "25–34" },
+  { value: "35-44", label: "35–44" },
+  { value: "45-54", label: "45–54" },
   { value: "55+", label: "55+" },
-];
-
-const technicalLevels = [
-  { value: "beginner", label: "Beginner", description: "New to technical topics" },
-  { value: "intermediate", label: "Intermediate", description: "Some technical background" },
-  { value: "advanced", label: "Advanced", description: "Strong technical foundation" },
-  { value: "expert", label: "Expert", description: "Deep expertise in technical fields" },
 ];
 
 const experienceAreas = [
@@ -1352,15 +1346,18 @@ export default function SettingsPage() {
                   </div>
                 ) : (
                   <>
-                    {/* Age Range */}
+                    {/* Optional Age Range (meta-context for reading level & analogies in AI chats) */}
                     <div className="space-y-2">
-                      <Label htmlFor="age-range">Age Range</Label>
+                      <div className="flex items-center justify-between gap-2">
+                        <Label htmlFor="age-range">Age Range (optional)</Label>
+                        <span className="text-[11px] text-muted-foreground">Not required</span>
+                      </div>
                       <Select
-                        value={localProfile.ageRange || ""}
-                        onValueChange={(value) => updateLocalProfile({ ageRange: value })}
+                        value={localProfile.ageRange || "none"}
+                        onValueChange={(value) => updateLocalProfile({ ageRange: value === "none" ? "" : value })}
                       >
                         <SelectTrigger id="age-range" data-testid="select-age-range">
-                          <SelectValue placeholder="Select your age range" />
+                          <SelectValue placeholder="Prefer not to say (skip)" />
                         </SelectTrigger>
                         <SelectContent>
                           {ageRanges.map((range) => (
@@ -1370,25 +1367,15 @@ export default function SettingsPage() {
                           ))}
                         </SelectContent>
                       </Select>
+                      <p className="text-xs text-muted-foreground">
+                        Optional context passed quietly to Socratic, Feynman, and AI Tutor chats to tailor reading level, vocabulary, and everyday analogies. Leave blank to skip.
+                      </p>
                     </div>
 
-                    {/* Technical Level */}
-                    <div className="space-y-2">
-                      <Label>Technical Level</Label>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        {technicalLevels.map((level) => (
-                          <Button
-                            key={level.value}
-                            variant={localProfile.technicalLevel === level.value ? "default" : "outline"}
-                            className="h-auto py-3 px-4 flex-col items-start text-left whitespace-normal break-words"
-                            onClick={() => updateLocalProfile({ technicalLevel: level.value })}
-                            data-testid={`btn-level-${level.value}`}
-                          >
-                            <span className="font-medium">{level.label}</span>
-                            <span className="text-xs opacity-70 leading-tight">{level.description}</span>
-                          </Button>
-                        ))}
-                      </div>
+                    {/* Per-Topic Technical Level Notice */}
+                    <div className="rounded-lg border border-border/60 bg-muted/25 px-3.5 py-2.5 text-xs text-muted-foreground">
+                      <strong className="text-foreground">Technical level is set per topic, not globally.</strong>{" "}
+                      Expertise varies by field and grows over time — you can optionally pick a technical level inside any course (for AI chat &amp; Depth/Breadth branches) or when generating a new course.
                     </div>
 
                     {/* Prior Experience */}

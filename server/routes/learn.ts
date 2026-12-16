@@ -36,6 +36,7 @@ const topicPrefsSchema = z.object({
   contentView: z.enum(contentViews).optional(),
   paceMode: z.enum(["fast_track", "balanced", "rigorous"]).optional(),
   interestFocus: z.string().max(240).nullable().optional(),
+  technicalLevel: z.enum(["beginner", "intermediate", "advanced", "expert"]).nullable().optional(),
 });
 
 const goalSchema = z.object({
@@ -150,6 +151,7 @@ export function registerLearnRoutes(app: Express) {
         contentView: topicPrefs?.contentView || profile?.defaultContentView || "full",
         paceMode: topicPrefs?.paceMode || "balanced",
         interestFocus: topicPrefs?.interestFocus || "",
+        technicalLevel: topicPrefs?.technicalLevel ?? null,
         isTopicOverride: !!topicPrefs,
       });
     } catch (error) {
@@ -354,7 +356,7 @@ export function registerLearnRoutes(app: Express) {
             learningIntent: "goal",
             goalDescription: effectiveGoalPrompt,
             courseLength: courseLength || "quick", // goals default to tight paths
-            technicalLevel: technicalLevel || (profile?.technicalLevel as any) || "intermediate",
+            technicalLevel: technicalLevel || "intermediate",
             includeAgentContext: wantAgentContext,
             createdByUserId: userId,
             userConfig,
@@ -410,6 +412,7 @@ export function registerLearnRoutes(app: Express) {
         depthMode: "standard",
         contentView: "full",
         tutorMode: "direct",
+        ...(technicalLevel ? { technicalLevel } : {}),
       });
 
       // Ensure topic appears in user's 3D map & index into vector/3D flywheel
@@ -1055,7 +1058,7 @@ export function registerLearnRoutes(app: Express) {
   const customCourseSchema = z.object({
     subject: z.string().min(3).max(200),
     courseLength: z.enum(["quick", "standard", "deep"]).default("standard"),
-    technicalLevel: z.enum(["beginner", "intermediate", "advanced", "expert"]).default("intermediate"),
+    technicalLevel: z.enum(["beginner", "intermediate", "advanced", "expert"]).optional(),
     learningIntent: z.enum(["survey", "standard", "deep", "speed_run", "first_principles"]).default("standard"),
     categoryId: z.number().int().positive().optional(),
     interestFocus: z.string().max(240).optional(),
@@ -1093,7 +1096,7 @@ export function registerLearnRoutes(app: Express) {
       if (!topic) {
         topic = await storage.createTopic({
           title: subject.trim(),
-          description: `Custom course on ${subject.trim()} (${courseLength}, ${technicalLevel})`,
+          description: `Custom course on ${subject.trim()} (${courseLength}${technicalLevel ? `, ${technicalLevel}` : ""})`,
           categoryId: categoryId || null,
           difficulty: "beginner",
         } as any);
@@ -1137,6 +1140,7 @@ export function registerLearnRoutes(app: Express) {
         depthMode: learningIntent === "speed_run" ? "speed_run" : learningIntent,
         contentView: "full",
         interestFocus: interestFocus || null,
+        ...(technicalLevel ? { technicalLevel } : {}),
       });
       await storage.recordTimelineEvent({
         userId,
@@ -1252,7 +1256,7 @@ Respond with ONLY a JSON array of 10 objects:
     topicIds: z.array(z.number().int().positive()).max(6).optional(),
     freeTexts: z.array(z.string().min(2).max(120)).max(6).optional(),
     courseLength: z.enum(["quick", "standard", "deep"]).default("standard"),
-    technicalLevel: z.enum(["beginner", "intermediate", "advanced", "expert"]).default("intermediate"),
+    technicalLevel: z.enum(["beginner", "intermediate", "advanced", "expert"]).optional(),
   }).refine(
     (d) => ((d.topicIds?.length || 0) + (d.freeTexts?.length || 0)) >= 2,
     { message: "Fusion needs at least 2 inputs (topics and/or free-text subjects)" }
@@ -1720,6 +1724,7 @@ Respond with ONLY a JSON array of 1-4 objects:
     direction: z.enum(["depth", "breadth"]),
     interestFocus: z.string().max(240).optional(),
     paceMode: z.enum(["fast_track", "balanced", "rigorous"]).optional(),
+    technicalLevel: z.enum(["beginner", "intermediate", "advanced", "expert"]).nullable().optional(),
   });
 
   app.post("/api/learn/topics/:topicId/navigate", isAuthenticated, async (req: any, res: Response) => {
@@ -1733,20 +1738,22 @@ Respond with ONLY a JSON array of 1-4 objects:
       if (!parsed.success) {
         return res.status(400).json({ error: "Invalid navigation request", details: parsed.error.flatten() });
       }
-      const { unitId, direction, interestFocus, paceMode } = parsed.data;
+      const { unitId, direction, interestFocus, paceMode, technicalLevel } = parsed.data;
       const topic = await storage.getTopicById(topicId);
       if (!topic) return res.status(404).json({ error: "Topic not found" });
 
-      if (interestFocus !== undefined || paceMode !== undefined) {
+      if (interestFocus !== undefined || paceMode !== undefined || technicalLevel !== undefined) {
         await storage.upsertTopicLearningPrefs(userId, topicId, {
           ...(interestFocus !== undefined ? { interestFocus } : {}),
           ...(paceMode !== undefined ? { paceMode } : {}),
+          ...(technicalLevel !== undefined ? { technicalLevel } : {}),
         });
       }
 
       const anchorUnit = unitId ? await storage.getLessonUnit(unitId) : undefined;
       const prefs = await storage.getTopicLearningPrefs(userId, topicId);
       const effectiveFocus = interestFocus ?? prefs?.interestFocus ?? "";
+      const effectiveTechLevel = technicalLevel !== undefined ? technicalLevel : (prefs?.technicalLevel ?? null);
 
       const profile = await storage.getUserProfile(userId);
       const userConfig = providerConfigFromProfile(profile);
@@ -1767,6 +1774,7 @@ Respond with ONLY a JSON array of 1-4 objects:
       const prompt = `You are designing a ${direction === "depth" ? "DEPTH-FIRST DEEP DIVE" : "BREADTH-FIRST LATERAL BRIDGE"} expansion inside the course "${topic.title}".
 ${anchorUnit ? `Anchor Unit: "${anchorUnit.title}" (${anchorUnit.outline || ""})` : `Course Description: ${topic.description}`}
 ${effectiveFocus ? `Learner Specific Interest / Application Focus: "${effectiveFocus}"` : ""}
+${effectiveTechLevel ? `Learner Technical Level in THIS topic: "${effectiveTechLevel}" — calibrate formal rigor, vocabulary, and prerequisites specifically to this level.` : "Learner Technical Level in THIS topic: Adaptive (calibrate naturally from the anchor unit and course progression)."}
 Learner Pace Preference: ${paceMode || prefs?.paceMode || "balanced"}
 
 Existing units in this course (do NOT duplicate titles):

@@ -3312,7 +3312,20 @@ export class DatabaseStorage implements IStorage {
       .limit(limit);
   }
 
+  private topicTechLevelColEnsured = false;
+
+  private async ensureTopicTechnicalLevelColumn(): Promise<void> {
+    if (this.topicTechLevelColEnsured) return;
+    try {
+      await db.execute(sql`ALTER TABLE topic_learning_prefs ADD COLUMN IF NOT EXISTS technical_level TEXT`);
+      this.topicTechLevelColEnsured = true;
+    } catch {
+      // non-fatal if column already exists or restricted
+    }
+  }
+
   async getTopicLearningPrefs(userId: string, topicId: number): Promise<TopicLearningPrefs | undefined> {
+    await this.ensureTopicTechnicalLevelColumn();
     const [prefs] = await db.select().from(topicLearningPrefs)
       .where(and(eq(topicLearningPrefs.userId, userId), eq(topicLearningPrefs.topicId, topicId)));
     return prefs;
@@ -3323,6 +3336,7 @@ export class DatabaseStorage implements IStorage {
     topicId: number,
     prefs: Partial<InsertTopicLearningPrefs>
   ): Promise<TopicLearningPrefs> {
+    await this.ensureTopicTechnicalLevelColumn();
     const existing = await this.getTopicLearningPrefs(userId, topicId);
     if (existing) {
       const [updated] = await db.update(topicLearningPrefs)
@@ -3332,6 +3346,7 @@ export class DatabaseStorage implements IStorage {
           contentView: prefs.contentView ?? existing.contentView,
           paceMode: prefs.paceMode ?? existing.paceMode ?? "balanced",
           interestFocus: prefs.interestFocus !== undefined ? prefs.interestFocus : existing.interestFocus,
+          technicalLevel: prefs.technicalLevel !== undefined ? prefs.technicalLevel : existing.technicalLevel,
           updatedAt: new Date(),
         })
         .where(eq(topicLearningPrefs.id, existing.id))
@@ -3346,6 +3361,7 @@ export class DatabaseStorage implements IStorage {
       contentView: prefs.contentView || "full",
       paceMode: prefs.paceMode || "balanced",
       interestFocus: prefs.interestFocus ?? null,
+      technicalLevel: prefs.technicalLevel ?? null,
     }).returning();
     return created;
   }

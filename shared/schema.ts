@@ -790,6 +790,7 @@ export const topicLearningPrefs = pgTable("topic_learning_prefs", {
   contentView: text("content_view").default("full").notNull(), // full | skim
   paceMode: text("pace_mode").default("balanced").notNull(), // fast_track | balanced | rigorous
   interestFocus: text("interest_focus"), // optional user-defined interest lens for breadth/depth navigation
+  technicalLevel: text("technical_level"), // optional per-topic level: beginner | intermediate | advanced | expert | null (auto)
   updatedAt: timestamp("updated_at").default(sql`CURRENT_TIMESTAMP`),
 });
 

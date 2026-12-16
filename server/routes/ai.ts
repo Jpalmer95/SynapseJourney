@@ -38,6 +38,40 @@ export async function isAdminUser(userId: string): Promise<boolean> {
   return ADMIN_EMAILS.includes(user.email.toLowerCase());
 }
 
+/** Optional reading-level & analogy meta-context when a learner voluntarily shares their age range. */
+function buildOptionalAgeMetaContext(ageRange?: string | null): string {
+  if (!ageRange || ageRange === "none") return "";
+  switch (ageRange) {
+    case "under18":
+      return "OPTIONAL LEARNER READING CONTEXT (Age: Under 18): Keep explanations vivid, welcoming, and curiosity-sparking; introduce technical terminology clearly without academic gatekeeping; favor relatable everyday and visual STEM analogies.";
+    case "18-24":
+      return "OPTIONAL LEARNER READING CONTEXT (Age: 18–24): University / early-career framing — connect foundational theory to hands-on builds, research curiosity, and crisp mental models.";
+    case "25-34":
+    case "35-44":
+    case "45-54":
+    case "55+":
+      return `OPTIONAL LEARNER READING CONTEXT (Age: ${ageRange}): Adult learner — respect their time, avoid condescension, anchor concepts in real-world systems, cross-industry analogies, and practical trade-offs.`;
+    default:
+      return "";
+  }
+}
+
+/** Per-topic optional technical level guidance for AI chat (calibrates specifically to THIS topic). */
+function buildTopicTechnicalLevelContext(level?: string | null): string {
+  switch (level) {
+    case "beginner":
+      return "LEARNER TECHNICAL LEVEL IN THIS TOPIC: BEGINNER — build from plain-English intuition first, define domain jargon immediately on first use, and verify foundational steps before adding notation.";
+    case "intermediate":
+      return "LEARNER TECHNICAL LEVEL IN THIS TOPIC: INTERMEDIATE — assume basic vocabulary is familiar; focus on mechanisms, worked intuition, and practical edge cases.";
+    case "advanced":
+      return "LEARNER TECHNICAL LEVEL IN THIS TOPIC: ADVANCED — skip elementary definitions; emphasize formal mechanisms, subtle trade-offs, failure modes, and rigorous derivations.";
+    case "expert":
+      return "LEARNER TECHNICAL LEVEL IN THIS TOPIC: EXPERT — engage peer-to-peer; focus on boundary regimes, active research debates, mathematical subtleties, and non-obvious second-order effects.";
+    default:
+      return "";
+  }
+}
+
 const chatMessageSchema = z.object({
   message: z.string().min(1).max(10000),
   topicId: z.number().int().positive().optional(),
@@ -109,16 +143,30 @@ app.post("/api/ai/chat", isAuthenticated, async (req: any, res: Response) => {
       }
     }
 
-    // Get topic context + prior/scattered knowledge ledger if provided
+    // Get topic context + per-topic optional technical level + optional age reading-level context + prior knowledge ledger
     let topicContext = "";
     if (topicId) {
-      const topic = await storage.getTopicById(topicId);
+      const [topic, topicPrefs] = await Promise.all([
+        storage.getTopicById(topicId),
+        storage.getTopicLearningPrefs(userId, topicId).catch(() => undefined),
+      ]);
       if (topic) {
         topicContext = `The user is currently learning about: ${topic.title}. Description: ${topic.description}. `;
+      }
+      const topicTechLine = buildTopicTechnicalLevelContext(topicPrefs?.technicalLevel);
+      if (topicTechLine) {
+        topicContext += `\n${topicTechLine}\n`;
+      }
+      if (topicPrefs?.interestFocus) {
+        topicContext += `\nLEARNER SPECIFIC INTEREST LENS FOR THIS TOPIC: ${topicPrefs.interestFocus}\n`;
       }
     }
     if (unitTitle) {
       topicContext += `Current active lesson unit: "${unitTitle}". `;
+    }
+    const ageContextLine = buildOptionalAgeMetaContext(userProfile?.ageRange);
+    if (ageContextLine) {
+      topicContext += `\n${ageContextLine}\n`;
     }
     const depthInstruction =
       depthMode === "survey"
@@ -177,9 +225,8 @@ Be conversational, warm, and genuinely curious about helping the learner underst
           .join("; ");
 
         mentorContextBlock = `LEARNER SIGNAL CONTEXT (use naturally — never recite robotically):
-- Technical Level: ${userProfile?.technicalLevel || "intermediate"}
 - Prior Experience Areas: ${(userProfile?.priorExperience || []).join(", ") || "(not specified)"}
-- Knowledge Chemistry Signature: ${chemistry?.signatureTitle || "Emerging Polymath"}${chemistry?.collaborationSuperpower ? ` — ${chemistry.collaborationSuperpower}` : ""}
+${ageContextLine ? `- ${ageContextLine}\n` : ""}- Knowledge Chemistry Signature: ${chemistry?.signatureTitle || "Emerging Polymath"}${chemistry?.collaborationSuperpower ? ` — ${chemistry.collaborationSuperpower}` : ""}
 - Rare Domain Intersections: ${(chemistry?.rareIntersections || []).map((r) => r.bridge).join("; ") || "(developing)"}
 - Active / Mastered Courses on 3D Map: ${courseList || "(just starting)"}
 - Stated Interests & Passions: ${careerProfile.interests.join(", ") || "(open / exploring)"}

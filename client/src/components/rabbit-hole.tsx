@@ -264,6 +264,7 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
   const [showFastTrackExtras, setShowFastTrackExtras] = useState(false);
   const [exportingCourseDoc, setExportingCourseDoc] = useState(false);
   const [interestFocusInput, setInterestFocusInput] = useState<string>("");
+  const [topicTechnicalLevel, setTopicTechnicalLevel] = useState<"beginner" | "intermediate" | "advanced" | "expert" | null>(null);
   const [outlineViewMode, setOutlineViewMode] = useState<"linear" | "tabs">("linear");
   const [resumeApplied, setResumeApplied] = useState(false);
   const [quizFirst, setQuizFirst] = useState(false);
@@ -332,6 +333,7 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
     contentView: string;
     paceMode?: "fast_track" | "balanced" | "rigorous";
     interestFocus?: string;
+    technicalLevel?: "beginner" | "intermediate" | "advanced" | "expert" | null;
   }>({
     queryKey: ["/api/learn/topics", topic.id, "prefs"],
   });
@@ -405,8 +407,9 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
     );
     setPaceMode(topicPrefs.paceMode || "balanced");
     setInterestFocusInput(topicPrefs.interestFocus || "");
+    setTopicTechnicalLevel(topicPrefs.technicalLevel ?? null);
     setQuizFirst(mode === "speed_run");
-  }, [topicPrefs?.depthMode, topicPrefs?.tutorMode, topicPrefs?.contentView, topicPrefs?.paceMode, topicPrefs?.interestFocus]);
+  }, [topicPrefs?.depthMode, topicPrefs?.tutorMode, topicPrefs?.contentView, topicPrefs?.paceMode, topicPrefs?.interestFocus, topicPrefs?.technicalLevel]);
 
   const saveTopicPrefs = async (patch: {
     depthMode?: string;
@@ -414,6 +417,7 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
     contentView?: string;
     paceMode?: "fast_track" | "balanced" | "rigorous";
     interestFocus?: string | null;
+    technicalLevel?: "beginner" | "intermediate" | "advanced" | "expert" | null;
   }) => {
     try {
       if (patch.depthMode) localStorage.setItem(`synapse_depth_${topic.id}`, patch.depthMode);
@@ -465,6 +469,7 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
         direction: opts.direction,
         interestFocus: interestFocusInput.trim() || undefined,
         paceMode,
+        technicalLevel: topicTechnicalLevel,
       });
       return res.json();
     },
@@ -3095,6 +3100,52 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
               >
                 {contentView === "skim" ? "Skim view" : "Full view"}
               </button>
+            </div>
+
+            {/* Optional Per-Topic Technical Level Context (steers AI chat & Depth/Breadth branches for THIS topic only) */}
+            <div
+              className="flex flex-wrap items-center gap-1.5 text-xs"
+              data-testid="strip-topic-technical-level"
+            >
+              <span
+                className="text-[11px] uppercase tracking-wide text-muted-foreground font-semibold mr-1"
+                title="Optional: calibrate AI tutor chats and new Depth/Breadth units specifically to your comfort level in this topic"
+              >
+                Topic Level (optional)
+              </span>
+              {(
+                [
+                  { id: null, label: "Auto" },
+                  { id: "beginner", label: "Beginner" },
+                  { id: "intermediate", label: "Intermediate" },
+                  { id: "advanced", label: "Advanced" },
+                  { id: "expert", label: "Expert" },
+                ] as const
+              ).map((lvl) => {
+                const active = topicTechnicalLevel === lvl.id;
+                return (
+                  <button
+                    key={lvl.label}
+                    type="button"
+                    onClick={() => {
+                      setTopicTechnicalLevel(lvl.id);
+                      saveTopicPrefs({ technicalLevel: lvl.id });
+                    }}
+                    className={cn(
+                      "text-[11px] px-2.5 py-0.5 rounded-full border transition-colors",
+                      active
+                        ? "border-cyan-500/50 bg-cyan-500/15 text-cyan-600 dark:text-cyan-300 font-medium"
+                        : "border-border/70 text-muted-foreground hover:text-foreground hover:border-cyan-500/30",
+                    )}
+                    data-testid={`chip-topic-level-${lvl.id || "auto"}`}
+                  >
+                    {lvl.label}
+                  </button>
+                );
+              })}
+              <span className="text-[11px] text-muted-foreground/80 hidden sm:inline ml-1">
+                · tunes AI chat &amp; Depth/Breadth branches for this topic
+              </span>
             </div>
 
             {/* Active Depth & Tutor Status Summary — always visible so mode clicks have immediate, clear feedback */}
