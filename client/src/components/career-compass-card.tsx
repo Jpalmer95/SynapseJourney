@@ -17,6 +17,8 @@ import {
   ChevronUp,
   Target,
   Check,
+  MessageSquare,
+  Trash2,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -24,6 +26,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Label } from "@/components/ui/label";
+import { AiChat } from "@/components/ai-chat";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
@@ -95,6 +98,8 @@ export function CareerCompassCard({ onSelectRoadmapGoal }: CareerCompassCardProp
   const [resumeText, setResumeText] = useState("");
   const [horizonFilter, setHorizonFilter] = useState<"all" | "now" | "emerging" | "frontier">("all");
   const [launchingJitId, setLaunchingJitId] = useState<string | null>(null);
+  const [showMentorChat, setShowMentorChat] = useState(false);
+  const [mentorRoleFocus, setMentorRoleFocus] = useState<string | undefined>(undefined);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const { data, isLoading } = useQuery<CareerProfileResponse>({
@@ -138,6 +143,29 @@ export function CareerCompassCard({ onSelectRoadmapGoal }: CareerCompassCardProp
       toast({
         title: "Could not save profile",
         description: err?.message || "Please sign in first.",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const deleteResumeMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("PUT", "/api/learn/career-profile", {
+        resumeFilename: null,
+        resumeText: "",
+      });
+      return res.json();
+    },
+    onSuccess: () => {
+      setResumeFilename(null);
+      setResumeText("");
+      queryClient.invalidateQueries({ queryKey: ["/api/learn/career-profile"] });
+      toast({ title: "Resume removed", description: "Your stored resume text has been deleted from your account." });
+    },
+    onError: (err: any) => {
+      toast({
+        title: "Could not remove resume",
+        description: err?.message || "Please try again.",
         variant: "destructive",
       });
     },
@@ -289,7 +317,21 @@ export function CareerCompassCard({ onSelectRoadmapGoal }: CareerCompassCardProp
               Combines your evolving 3D Knowledge Web, passions, curiosities, and optional resume to surface paying roles today, emerging hybrid roles, and frontier trajectories (AI, space, robotics, biotech, energy) — anchored in timeless first-principles foundations.
             </CardDescription>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 text-xs gap-1.5 border-purple-500/40 text-purple-400 hover:bg-purple-500/10"
+              onClick={() => {
+                setMentorRoleFocus(undefined);
+                setShowMentorChat(true);
+              }}
+              data-testid="btn-open-trajectory-mentor"
+            >
+              <MessageSquare className="h-3.5 w-3.5" />
+              Trajectory Mentor
+            </Button>
             <Button
               type="button"
               variant="outline"
@@ -456,18 +498,18 @@ export function CareerCompassCard({ onSelectRoadmapGoal }: CareerCompassCardProp
                     <Upload className="h-3 w-3" />
                     Import .txt / .md
                   </Button>
-                  {resumeText && (
+                  {(resumeText || data.profile.hasResume) && (
                     <Button
                       type="button"
                       size="sm"
                       variant="ghost"
-                      className="h-7 text-[11px] text-muted-foreground"
-                      onClick={() => {
-                        setResumeFilename(null);
-                        setResumeText("");
-                      }}
+                      className="h-7 text-[11px] text-destructive hover:text-destructive gap-1"
+                      disabled={deleteResumeMutation.isPending}
+                      onClick={() => deleteResumeMutation.mutate()}
+                      data-testid="btn-delete-resume"
                     >
-                      Clear
+                      <Trash2 className="h-3 w-3" />
+                      Remove Resume
                     </Button>
                   )}
                 </div>
@@ -615,7 +657,7 @@ export function CareerCompassCard({ onSelectRoadmapGoal }: CareerCompassCardProp
                       ) : (
                         <Target className="h-3.5 w-3.5" />
                       )}
-                      JIT Prep Sprint
+                      JIT Sprint
                     </Button>
                     {onSelectRoadmapGoal && (
                       <Button
@@ -632,9 +674,23 @@ export function CareerCompassCard({ onSelectRoadmapGoal }: CareerCompassCardProp
                         data-testid={`btn-rec-roadmap-${rec.id}`}
                       >
                         <Rocket className="h-3.5 w-3.5" />
-                        Full Roadmap
+                        Roadmap
                       </Button>
                     )}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-8 px-2.5 text-xs text-purple-400 hover:bg-purple-500/10 shrink-0"
+                      title={`Talk to Trajectory Mentor about ${rec.title}`}
+                      onClick={() => {
+                        setMentorRoleFocus(rec.title);
+                        setShowMentorChat(true);
+                      }}
+                      data-testid={`btn-rec-mentor-${rec.id}`}
+                    >
+                      <MessageSquare className="h-3.5 w-3.5" />
+                    </Button>
                   </div>
                 </div>
               ))}
@@ -642,6 +698,294 @@ export function CareerCompassCard({ onSelectRoadmapGoal }: CareerCompassCardProp
           </div>
         )}
       </CardContent>
+      {showMentorChat && (
+        <AiChat
+          mentorMode
+          mentorRoleFocus={mentorRoleFocus}
+          onClose={() => {
+            setShowMentorChat(false);
+            setMentorRoleFocus(undefined);
+          }}
+        />
+      )}
+    </Card>
+  );
+}
+
+/**
+ * Compact Career Context & Resume management card for Settings —
+ * lets users review, upload, edit, or delete their resume & interests from Settings
+ * or jump straight to the full Career Compass or Trajectory Mentor.
+ */
+export function CareerProfileSettingsCard() {
+  const { toast } = useToast();
+  const [, setLocation] = useLocation();
+  const [expanded, setExpanded] = useState(false);
+  const [interests, setInterests] = useState<string[]>([]);
+  const [interestInput, setInterestInput] = useState("");
+  const [curiositiesText, setCuriositiesText] = useState("");
+  const [resumeFilename, setResumeFilename] = useState<string | null>(null);
+  const [resumeText, setResumeText] = useState("");
+  const [showMentor, setShowMentor] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const { data } = useQuery<CareerProfileResponse>({
+    queryKey: ["/api/learn/career-profile"],
+    retry: false,
+  });
+
+  useEffect(() => {
+    if (data?.profile) {
+      setInterests(data.profile.interests || []);
+      setCuriositiesText(data.profile.curiositiesText || "");
+      setResumeFilename(data.profile.resumeFilename || null);
+      setResumeText(data.profile.resumeText || "");
+    }
+  }, [data?.profile]);
+
+  const saveMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("PUT", "/api/learn/career-profile", {
+        interests,
+        curiositiesText,
+        resumeFilename,
+        resumeText,
+      });
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/learn/career-profile"] });
+      toast({ title: "Career & resume context saved" });
+    },
+    onError: (err: any) => {
+      toast({ title: "Save failed", description: err?.message || "Try again.", variant: "destructive" });
+    },
+  });
+
+  const deleteResumeMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("PUT", "/api/learn/career-profile", {
+        resumeFilename: null,
+        resumeText: "",
+      });
+      return res.json();
+    },
+    onSuccess: () => {
+      setResumeFilename(null);
+      setResumeText("");
+      queryClient.invalidateQueries({ queryKey: ["/api/learn/career-profile"] });
+      toast({ title: "Resume deleted", description: "Removed resume data from your account." });
+    },
+  });
+
+  const handleFile = async (file: File) => {
+    if (file.size > 2 * 1024 * 1024) {
+      toast({ title: "File too large", description: "Keep text/markdown files under 2MB or paste text.", variant: "destructive" });
+      return;
+    }
+    const text = await file.text();
+    const nonPrintable = (text.match(/[\x00-\x08\x0E-\x1F]/g) || []).length / Math.max(1, text.length);
+    if (nonPrintable > 0.05) {
+      toast({
+        title: "Paste text for PDF/DOCX",
+        description: "Copy & paste resume text directly into the box below (plain .txt / .md files import automatically).",
+      });
+      return;
+    }
+    setResumeFilename(file.name);
+    setResumeText(text.slice(0, 25000));
+  };
+
+  if (!data) return null;
+
+  return (
+    <Card className="border-purple-500/25 bg-purple-500/5" data-testid="card-settings-career-context">
+      <CardHeader className="py-4">
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          className="w-full flex items-center justify-between gap-3 text-left"
+          data-testid="btn-toggle-settings-career"
+        >
+          <div className="space-y-1 min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <Compass className="h-4 w-4 text-purple-400 shrink-0" />
+              <CardTitle className="text-base">Career Compass, Passions &amp; Resume Context</CardTitle>
+              {data.profile.hasResume ? (
+                <Badge variant="outline" className="text-[10px] border-emerald-500/40 text-emerald-500">
+                  Resume saved ({data.profile.resumeFilename || `${data.profile.resumeText.length.toLocaleString()} chars`})
+                </Badge>
+              ) : (
+                <Badge variant="secondary" className="text-[10px]">
+                  Optional · Private
+                </Badge>
+              )}
+            </div>
+            <CardDescription className="text-xs">
+              Manage the passions, curiosities, and optional resume used by your Career &amp; Frontier Trajectory Compass and Trajectory Mentor.
+            </CardDescription>
+          </div>
+          {expanded ? (
+            <ChevronUp className="h-4 w-4 text-muted-foreground shrink-0" />
+          ) : (
+            <ChevronDown className="h-4 w-4 text-muted-foreground shrink-0" />
+          )}
+        </button>
+      </CardHeader>
+
+      {expanded && (
+        <CardContent className="space-y-4 pt-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-8 text-xs gap-1.5"
+              onClick={() => setLocation("/pathways")}
+            >
+              <Compass className="h-3.5 w-3.5 text-purple-400" />
+              Open Full Career Compass
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-8 text-xs gap-1.5 border-purple-500/40 text-purple-400 hover:bg-purple-500/10"
+              onClick={() => setShowMentor(true)}
+            >
+              <MessageSquare className="h-3.5 w-3.5" />
+              Chat with Trajectory Mentor
+            </Button>
+          </div>
+
+          {/* Passions / Interests */}
+          <div className="space-y-2">
+            <Label className="text-xs font-semibold">Interests &amp; Passions</Label>
+            {interests.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {interests.map((tag) => (
+                  <span
+                    key={tag}
+                    className="inline-flex items-center gap-1 rounded-full border border-purple-500/40 bg-purple-500/10 px-2.5 py-0.5 text-xs"
+                  >
+                    {tag}
+                    <button type="button" onClick={() => setInterests(interests.filter((x) => x !== tag))} aria-label={`Remove ${tag}`}>
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+            <div className="flex gap-2">
+              <Input
+                value={interestInput}
+                onChange={(e) => setInterestInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && interestInput.trim().length >= 2) {
+                    e.preventDefault();
+                    setInterests((prev) => (prev.includes(interestInput.trim()) ? prev : [...prev, interestInput.trim()]));
+                    setInterestInput("");
+                  }
+                }}
+                placeholder="Add an interest or frontier domain…"
+                className="h-8 text-xs"
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-8 text-xs"
+                disabled={interestInput.trim().length < 2}
+                onClick={() => {
+                  const val = interestInput.trim();
+                  if (val.length >= 2 && !interests.includes(val)) setInterests((prev) => [...prev, val]);
+                  setInterestInput("");
+                }}
+              >
+                <Plus className="h-3.5 w-3.5 mr-1" />
+                Add
+              </Button>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="settings-curiosities" className="text-xs font-semibold">
+              Curiosities &amp; Problems That Excite You
+            </Label>
+            <Textarea
+              id="settings-curiosities"
+              value={curiositiesText}
+              onChange={(e) => setCuriositiesText(e.target.value)}
+              rows={2}
+              className="text-xs"
+              placeholder="What intersections or big problems do you love exploring?"
+            />
+          </div>
+
+          {/* Resume Upload / Edit / Delete */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <Label htmlFor="settings-resume-text" className="text-xs font-semibold flex items-center gap-1.5">
+                <FileText className="h-3.5 w-3.5 text-muted-foreground" />
+                Resume / Background Context
+              </Label>
+              <div className="flex items-center gap-1.5">
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept=".txt,.md,.markdown"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void handleFile(f);
+                  }}
+                />
+                <Button type="button" size="sm" variant="outline" className="h-7 text-[11px] gap-1" onClick={() => fileRef.current?.click()}>
+                  <Upload className="h-3 w-3" />
+                  Import .txt / .md
+                </Button>
+                {(resumeText || data.profile.hasResume) && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 text-[11px] text-destructive hover:text-destructive gap-1"
+                    disabled={deleteResumeMutation.isPending}
+                    onClick={() => deleteResumeMutation.mutate()}
+                    data-testid="btn-settings-delete-resume"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    Delete Resume
+                  </Button>
+                )}
+              </div>
+            </div>
+            <Textarea
+              id="settings-resume-text"
+              value={resumeText}
+              onChange={(e) => setResumeText(e.target.value)}
+              rows={3}
+              className="text-xs font-mono"
+              placeholder="Paste your resume or work history here (or import .txt/.md above)…"
+            />
+          </div>
+
+          <div className="flex justify-end">
+            <Button
+              type="button"
+              size="sm"
+              className="h-8 text-xs"
+              disabled={saveMutation.isPending}
+              onClick={() => saveMutation.mutate()}
+              data-testid="btn-settings-save-career"
+            >
+              {saveMutation.isPending ? "Saving…" : "Save Career & Resume Context"}
+            </Button>
+          </div>
+        </CardContent>
+      )}
+
+      {showMentor && <AiChat mentorMode onClose={() => setShowMentor(false)} />}
     </Card>
   );
 }

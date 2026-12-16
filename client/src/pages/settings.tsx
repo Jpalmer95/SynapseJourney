@@ -16,6 +16,7 @@ import { AppLayout } from "@/components/app-layout";
 import { PasskeySettings } from "@/components/passkey-settings";
 import { CreditsWalletCard } from "@/components/credits-wallet-card";
 import { AdminCreditsConfigCard } from "@/components/admin-credits-config-card";
+import { CareerProfileSettingsCard } from "@/components/career-compass-card";
 import { ModelCombobox } from "@/components/model-combobox";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useState, useEffect, useRef } from "react";
@@ -1422,6 +1423,16 @@ export default function SettingsPage() {
                 )}
               </CardContent>
             </Card>
+          </motion.div>
+
+          {/* Career Compass, Passions & Resume Context */}
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.08 }}
+            className="mb-6"
+          >
+            <CareerProfileSettingsCard />
           </motion.div>
 
           {/* Learning Preferences Section */}

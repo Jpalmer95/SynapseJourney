@@ -20,6 +20,7 @@ import {
   ChevronUp,
   RotateCcw,
   Lightbulb,
+  Compass,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -34,7 +35,7 @@ import { LessonMarkdown } from "@/components/lesson-markdown";
 import type { Topic } from "@shared/schema";
 
 export type TutorMode = "direct" | "socratic" | "feynman";
-export type ChatDepthMode = "survey" | "standard" | "deep" | "speed_run";
+export type ChatDepthMode = "survey" | "standard" | "deep" | "speed_run" | "first_principles";
 
 interface Message {
   id: string;
@@ -66,10 +67,14 @@ interface AiChatProps {
   onTutorModeChange?: (mode: TutorMode) => void;
   /** Optional pre-populated prompt (e.g. from Feynman Blank Sheet inside a lesson) */
   initialDraft?: string;
+  /** Activates the Inspired Career & Frontier Trajectory Mentor persona */
+  mentorMode?: boolean;
+  /** Optional specific role / trajectory focus when launched from a recommendation card */
+  mentorRoleFocus?: string;
 }
 
 function normalizeDepth(depthMode?: string): ChatDepthMode {
-  if (depthMode === "survey" || depthMode === "deep" || depthMode === "speed_run") {
+  if (depthMode === "survey" || depthMode === "deep" || depthMode === "speed_run" || depthMode === "first_principles") {
     return depthMode;
   }
   return "standard";
@@ -80,6 +85,7 @@ const DEPTH_LABELS: Record<ChatDepthMode, string> = {
   standard: "Standard",
   deep: "Deep",
   speed_run: "Speed",
+  first_principles: "First Principles",
 };
 
 const TUTOR_META: Record<
@@ -390,13 +396,62 @@ function getTutorSuggestions(
   }
 }
 
+function getMentorSuggestions(roleFocus?: string): TutorSuggestion[] {
+  if (roleFocus) {
+    return [
+      {
+        label: "2-week proof-of-work project",
+        prompt: `Design a concrete, impressive 2-week proof-of-work project I could build right now to signal readiness for "${roleFocus}".`,
+      },
+      {
+        label: "Position my background",
+        prompt: `Looking at my saved interests, 3D Knowledge Web, and resume, how should I position my unconventional strengths for "${roleFocus}"?`,
+      },
+      {
+        label: "Forever knowledge vs hype",
+        prompt: `For "${roleFocus}", what is the timeless 'forever knowledge' I should master from first principles vs. tools that will change in 2 years?`,
+      },
+      {
+        label: "Mock interview pressure-test",
+        prompt: `Act as a sharp hiring manager for "${roleFocus}" and ask me one deep, realistic technical/strategic question to see how I think.`,
+      },
+    ];
+  }
+  return [
+    {
+      label: "Unexpected career intersections",
+      prompt: "Based on my curiosities, 3D Knowledge Web, and background, what are 3 exciting roles or frontier niches I might have never heard of that fit me?",
+    },
+    {
+      label: "30-day excitement sprint",
+      prompt: "Help me turn my curiosities into an exciting 30-day learning + building sprint that compounds into real career leverage.",
+    },
+    {
+      label: "What's accelerating right now?",
+      prompt: "Where are the fastest-growing frontier curves right now (AI, space/aerospace, robotics, energy, biotech) for a curious polymath builder?",
+    },
+    {
+      label: "Find hidden strengths in my resume",
+      prompt: "Review my saved background/resume and interests — what rare cross-domain superpower do you see that I might be undervaluing?",
+    },
+  ];
+}
+
 function buildWelcomeMessage(
   synthesisTopics?: string,
   activeSubject?: string,
   tutorMode: TutorMode = "direct",
   depthMode: ChatDepthMode = "standard",
   unitTitle?: string,
+  mentorMode?: boolean,
+  mentorRoleFocus?: string,
 ): string {
+  if (mentorMode) {
+    if (mentorRoleFocus) {
+      return `Welcome to your **Trajectory Mentor** session focused on **${mentorRoleFocus}**. I have your 3D Knowledge Web, passions, and resume context loaded — let's map out the timeless *forever knowledge*, exciting proof-of-work projects, and unconventional ways to break in or level up!`;
+    }
+    return `Welcome! I'm your **Career & Frontier Trajectory Mentor**. I can see your 3D Knowledge Web, stated passions, and optional resume — let's explore exciting industries, emerging roles you may not have heard of yet, and concrete next steps to turn your curiosity into real-world leverage.`;
+  }
   const focus = unitTitle || activeSubject;
   const depthTag =
     depthMode === "survey"
@@ -432,6 +487,8 @@ export function AiChat({
   initialTutorMode = "direct",
   onTutorModeChange,
   initialDraft,
+  mentorMode = false,
+  mentorRoleFocus,
 }: AiChatProps) {
   const [, setLocation] = useLocation();
   const { toast } = useToast();
@@ -445,7 +502,7 @@ export function AiChat({
     {
       id: "welcome",
       role: "assistant",
-      content: buildWelcomeMessage(synthesisTopics, activeSubject, initialTutorMode, depthMode, unitTitle),
+      content: buildWelcomeMessage(synthesisTopics, activeSubject, initialTutorMode, depthMode, unitTitle, mentorMode, mentorRoleFocus),
       timestamp: new Date(),
     },
   ]);
@@ -468,8 +525,11 @@ export function AiChat({
   const meta = TUTOR_META[tutorMode];
 
   const dynamicSuggestions = useMemo(
-    () => getTutorSuggestions(tutorMode, depthMode, activeSubject, unitTitle),
-    [tutorMode, depthMode, activeSubject, unitTitle],
+    () =>
+      mentorMode
+        ? getMentorSuggestions(mentorRoleFocus)
+        : getTutorSuggestions(tutorMode, depthMode, activeSubject, unitTitle),
+    [mentorMode, mentorRoleFocus, tutorMode, depthMode, activeSubject, unitTitle],
   );
 
   useEffect(() => {
@@ -549,10 +609,12 @@ export function AiChat({
           topicId: topic?.id,
           unitTitle: unitTitle || undefined,
           depthMode,
-          socraticMode,
-          feynmanMode,
-          feynmanGraded: feynmanMode ? feynmanGraded : false,
+          socraticMode: mentorMode ? false : socraticMode,
+          feynmanMode: mentorMode ? false : feynmanMode,
+          feynmanGraded: !mentorMode && feynmanMode ? feynmanGraded : false,
           synthesisQuest: synthesisTopics,
+          mentorMode,
+          mentorRoleFocus: mentorRoleFocus || undefined,
           history: messages.map((m) => ({ role: m.role, content: m.content })),
         }),
       });
@@ -752,32 +814,55 @@ export function AiChat({
         {/* Row 1: Identity + Subject + Always-visible Close button */}
         <div className="flex items-start justify-between gap-2 min-w-0">
           <div className="flex items-start gap-2.5 min-w-0 flex-1">
-            <div className={cn("p-2 rounded-xl border shrink-0 mt-0.5", meta.accentBg, meta.accentBorder)}>
-              <Sparkles className={cn("h-4 w-4", meta.accentText)} />
+            <div
+              className={cn(
+                "p-2 rounded-xl border shrink-0 mt-0.5",
+                mentorMode ? "bg-purple-500/15 border-purple-500/40" : meta.accentBg,
+                !mentorMode && meta.accentBorder,
+              )}
+            >
+              {mentorMode ? (
+                <Compass className="h-4 w-4 text-purple-400" />
+              ) : (
+                <Sparkles className={cn("h-4 w-4", meta.accentText)} />
+              )}
             </div>
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5 flex-wrap">
                 <h2 className="font-semibold text-sm leading-tight truncate">
-                  {synthesisTopics ? "Synthesis Quest" : "Agentic Learning Studio"}
+                  {mentorMode
+                    ? "Trajectory Mentor"
+                    : synthesisTopics
+                      ? "Synthesis Quest"
+                      : "Agentic Learning Studio"}
                 </h2>
                 <Badge
                   variant="outline"
-                  className="text-[10px] h-4 px-1.5 font-medium border-border/80 text-muted-foreground shrink-0"
+                  className={cn(
+                    "text-[10px] h-4 px-1.5 font-medium shrink-0",
+                    mentorMode
+                      ? "border-purple-500/40 text-purple-400"
+                      : "border-border/80 text-muted-foreground",
+                  )}
                 >
-                  {DEPTH_LABELS[depthMode]} Depth
+                  {mentorMode ? "Career & Frontier Guide" : `${DEPTH_LABELS[depthMode]} Depth`}
                 </Badge>
               </div>
               <p
                 className="text-xs text-muted-foreground line-clamp-2 mt-0.5 leading-snug"
-                title={unitTitle ? `${activeSubject} — ${unitTitle}` : activeSubject || undefined}
+                title={mentorRoleFocus || (unitTitle ? `${activeSubject} — ${unitTitle}` : activeSubject || undefined)}
               >
-                {synthesisTopics
-                  ? `Topics: ${synthesisTopics}`
-                  : unitTitle
-                  ? `Lesson: ${unitTitle}`
-                  : activeSubject
-                  ? activeSubject
-                  : "Open-ended learning → synced to 3D Map"}
+                {mentorMode
+                  ? mentorRoleFocus
+                    ? `Focus: ${mentorRoleFocus}`
+                    : "Passions × 3D Knowledge Web × Frontier Markets"
+                  : synthesisTopics
+                    ? `Topics: ${synthesisTopics}`
+                    : unitTitle
+                      ? `Lesson: ${unitTitle}`
+                      : activeSubject
+                        ? activeSubject
+                        : "Open-ended learning → synced to 3D Map"}
               </p>
             </div>
           </div>
@@ -808,8 +893,9 @@ export function AiChat({
           </div>
         </div>
 
-        {/* Row 2: Clean 3-way Tutor Mode Switcher + Log to 3D Map + Feynman Grader Pill (wraps gracefully) */}
+        {/* Row 2: Clean 3-way Tutor Mode Switcher (hidden in Mentor Mode) + Log to 3D Map */}
         <div className="flex flex-wrap items-center justify-between gap-2">
+          {!mentorMode ? (
           <div
             className="inline-flex items-center rounded-lg border border-border/80 bg-muted/40 p-0.5 gap-0.5"
             role="tablist"
@@ -843,6 +929,11 @@ export function AiChat({
               );
             })}
           </div>
+          ) : (
+            <span className="text-[11px] text-purple-300/90 font-medium">
+              Grounded in your 3D Map, interests &amp; resume
+            </span>
+          )}
 
           <div className="flex items-center gap-1.5 flex-wrap">
             {feynmanMode && (

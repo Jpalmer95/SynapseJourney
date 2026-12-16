@@ -51,6 +51,8 @@ const chatMessageSchema = z.object({
   feynmanMode: z.boolean().optional().default(false),
   feynmanGraded: z.boolean().optional().default(false),
   synthesisQuest: z.string().optional(),
+  mentorMode: z.boolean().optional().default(false),
+  mentorRoleFocus: z.string().max(180).optional(),
 });
 
 export function registerAIRoutes(app: Express) {
@@ -68,7 +70,7 @@ app.post("/api/ai/chat", isAuthenticated, async (req: any, res: Response) => {
       });
     }
 
-    const { message, topicId, unitTitle, depthMode, history, socraticMode, feynmanMode, feynmanGraded, synthesisQuest } = validationResult.data;
+    const { message, topicId, unitTitle, depthMode, history, socraticMode, feynmanMode, feynmanGraded, synthesisQuest, mentorMode, mentorRoleFocus } = validationResult.data;
 
     // Get user's preferred AI provider (including BYOK keys, BYOS OAuth subscriptions, or optional Prepaid Credits)
     const userProfile = await storage.getUserProfile(userId);
@@ -88,7 +90,13 @@ app.post("/api/ai/chat", isAuthenticated, async (req: any, res: Response) => {
         useCreditsProvider = new PrepaidCreditsProvider(
           userId,
           tutorCreditMode,
-          socraticMode ? "Socratic AI Tutor" : feynmanMode ? "Feynman AI Tutor" : "Direct AI Tutor",
+          mentorMode
+            ? "Career & Frontier Trajectory Mentor"
+            : socraticMode
+              ? "Socratic AI Tutor"
+              : feynmanMode
+                ? "Feynman AI Tutor"
+                : "Direct AI Tutor",
         );
       } else if (!credentialCheck.valid) {
         return res.status(402).json({
@@ -148,7 +156,52 @@ ${topicContext}
 
 Be conversational, warm, and genuinely curious about helping the learner understand.`;
 
-    if (synthesisQuest) {
+    if (mentorMode) {
+      let mentorContextBlock = "";
+      try {
+        const [{ getUserCareerProfile }, { computeKnowledgeChemistry }, myCourses] = await Promise.all([
+          import("../career-recommender"),
+          import("../pathway-architect"),
+          storage.getMyCourses(userId, 12).catch(() => []),
+        ]);
+        const [careerProfile, chemistry] = await Promise.all([
+          getUserCareerProfile(userId),
+          computeKnowledgeChemistry(storage, userId).catch(() => null),
+        ]);
+        const courseList = myCourses
+          .slice(0, 10)
+          .map((c: any) => `${c.topic?.title || "Course"} (${c.progress?.mastery ?? 0}%)`)
+          .join(", ");
+        const recTitles = (careerProfile.recommendations?.recommendations || [])
+          .map((r) => `${r.title} [${r.horizon}]`)
+          .join("; ");
+
+        mentorContextBlock = `LEARNER SIGNAL CONTEXT (use naturally — never recite robotically):
+- Technical Level: ${userProfile?.technicalLevel || "intermediate"}
+- Prior Experience Areas: ${(userProfile?.priorExperience || []).join(", ") || "(not specified)"}
+- Knowledge Chemistry Signature: ${chemistry?.signatureTitle || "Emerging Polymath"}${chemistry?.collaborationSuperpower ? ` — ${chemistry.collaborationSuperpower}` : ""}
+- Rare Domain Intersections: ${(chemistry?.rareIntersections || []).map((r) => r.bridge).join("; ") || "(developing)"}
+- Active / Mastered Courses on 3D Map: ${courseList || "(just starting)"}
+- Stated Interests & Passions: ${careerProfile.interests.join(", ") || "(open / exploring)"}
+- Curiosities & Problems That Excite Them: ${careerProfile.curiositiesText || "(not yet shared)"}
+- Target Horizons: ${careerProfile.targetHorizons.join(", ") || "paying roles, emerging hybrids, frontier trajectories"}
+- Saved Trajectory Recommendations: ${recTitles || "(none generated yet)"}
+${careerProfile.resumeText ? `- Resume / Background Context:\n${careerProfile.resumeText.slice(0, 4000)}` : "- Resume: (none uploaded)"}`;
+      } catch {
+        // non-blocking
+      }
+
+      systemPrompt = `You are Synapse's **Career & Frontier Trajectory Mentor** — an inspired, high-agency polymath mentor, technical founder, and open-science guide.
+
+Your mission:
+1. Help this learner discover genuinely exciting intersections between their passions, curiosities, past experience, and 3D Knowledge Web — including emerging roles and frontier industries (AI systems, robotics, space/orbital engineering, photonics/silicon, energy/grid, biotech, indie research & ventures) they may have never even realized exist.
+2. Anchor advice in **"Forever Knowledge"** (timeless first principles in math, physics, systems, design, and economics that compound even as job titles change every 2–3 years) WHILE staying sharp on near-term acceleration curves and real paying pathways.
+3. Be warm, energizing, concrete, and honest — NO generic corporate HR clichés. Every response should spark curiosity and offer 1–2 concrete, buildable next steps (a 2-week proof-of-work project, a JIT sprint topic, a first-principles foundation, or a smart way to frame their background).
+4. Ask 1 sharp, inspiring follow-up question when helpful to draw out hidden passions or unconventional strengths.
+${mentorRoleFocus ? `\nACTIVE FOCUS ROLE / TRAJECTORY: "${mentorRoleFocus}" — tailor guidance toward positioning for, evaluating, or building toward this path.` : ""}
+
+${mentorContextBlock}`;
+    } else if (synthesisQuest) {
       systemPrompt = `You are a Grandmaster AI named Synapse conducting a "Synthesis Quest".
 1. Your goal is to strictly test the user's ability to combine and synthesize the following disparate, mastered topics they have learned: ${synthesisQuest}.
 2. Give them an incredibly creative, multidisciplinary, open-ended scenario or problem that requires deep concepts from ALL of these topics simultaneously.

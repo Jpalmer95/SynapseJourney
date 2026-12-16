@@ -235,4 +235,6 @@ export const chatMessageSchema = z.object({
   feynmanMode: z.boolean().optional().default(false),
   feynmanGraded: z.boolean().optional().default(false),
   synthesisQuest: z.string().optional(),
+  mentorMode: z.boolean().optional().default(false),
+  mentorRoleFocus: z.string().max(180).optional(),
 });

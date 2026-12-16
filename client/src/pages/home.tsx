@@ -124,6 +124,12 @@ export function HomePage() {
                       3D Web ({graphData?.nodes?.length || topics.length})
                     </Button>
                   </Link>
+                  <Link href="/pathways">
+                    <Button variant="outline" size="sm" className="h-8 text-xs gap-1.5">
+                      <Compass className="h-3.5 w-3.5 text-purple-400" />
+                      Career Compass
+                    </Button>
+                  </Link>
                   <Link href="/playground">
                     <Button variant="outline" size="sm" className="h-8 text-xs gap-1.5">
                       <Sliders className="h-3.5 w-3.5 text-cyan-500" />
