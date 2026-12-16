@@ -22,3 +22,11 @@ CREATE TABLE IF NOT EXISTS user_career_profiles (
   recommendations_json JSONB,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sjuser') THEN
+    GRANT SELECT, INSERT, UPDATE, DELETE ON topic_knowledge_aids TO sjuser;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON user_career_profiles TO sjuser;
+  END IF;
+END $$;

@@ -10,3 +10,10 @@ CREATE TABLE IF NOT EXISTS platform_credit_config (
   updated_by TEXT,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sjuser') THEN
+    GRANT SELECT, INSERT, UPDATE, DELETE ON platform_credit_config TO sjuser;
+  END IF;
+END $$;
