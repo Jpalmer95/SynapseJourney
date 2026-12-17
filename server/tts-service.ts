@@ -577,6 +577,8 @@ export async function generateTTSAudio(opts: TTSGenerateOptions): Promise<TTSRes
   if (voicePreset !== "browser") {
     // 1. Qwen3-TTS via Gradio REST API (for qwen/custom presets).
     //    Works with a token or anonymously (ZeroGPU Space accepts both).
+    //    NEVER fall back to unmetered platform OPENAI_API_KEY — all paid cloud TTS
+    //    must flow through metered Synapse Credits (tts-providers.ts) or BYOC.
     if (voicePreset === "qwen" || voicePreset === "custom") {
       const qwenOpts: QwenTTSOptions = qwenOptions || {
         mode: voicePreset === "custom" ? "voice_clone" : "custom_voice",
@@ -586,11 +588,6 @@ export async function generateTTSAudio(opts: TTSGenerateOptions): Promise<TTSRes
       // Ensure hfToken is always set (may be undefined → anonymous call)
       qwenOpts.hfToken = hfToken;
       audioBuffer = await callQwen3TTS(truncatedText, qwenOpts);
-    }
-
-    // 2. OpenAI TTS — server fallback (reliable, fast, high quality)
-    if (!audioBuffer) {
-      audioBuffer = await callOpenAITTS(truncatedText, voicePreset);
     }
   }
 
@@ -625,6 +622,7 @@ export async function callTTSDirect(
 
   // 1. Qwen3-TTS via Gradio REST API (for qwen/custom presets).
   //    Works with a token or anonymously (ZeroGPU Space accepts both).
+  //    NEVER fall back to unmetered platform OPENAI_API_KEY.
   if (voicePreset === "qwen" || voicePreset === "custom") {
     const qwenOpts: QwenTTSOptions = qwenOptions || {
       mode: voicePreset === "custom" ? "voice_clone" : "custom_voice",
@@ -633,11 +631,6 @@ export async function callTTSDirect(
     };
     qwenOpts.hfToken = hfToken;
     audioBuffer = await callQwen3TTS(truncated, qwenOpts);
-  }
-
-  // 2. OpenAI TTS — server fallback
-  if (!audioBuffer) {
-    audioBuffer = await callOpenAITTS(truncated, voicePreset);
   }
 
   if (!audioBuffer) return null;

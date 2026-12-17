@@ -123,6 +123,24 @@ function sendTtsError(res: Response, err: unknown) {
   return res.status(502).json({ error: "TTS_FAILED", message: msg });
 }
 
+// Sliding-window cap on Credits-backed OpenAI Realtime session mints per user (anti-abuse overage guard)
+const realtimeMintTimestamps = new Map<string, number[]>();
+const MAX_REALTIME_MINTS_PER_HOUR = 6;
+
+function checkRealtimeMintRateLimit(userId: string): { ok: boolean; retryAfterSec?: number } {
+  const now = Date.now();
+  const cutoff = now - 3_600_000;
+  const recent = (realtimeMintTimestamps.get(userId) || []).filter((t) => t > cutoff);
+  if (recent.length >= MAX_REALTIME_MINTS_PER_HOUR) {
+    const retryAfterSec = Math.max(1, Math.ceil((recent[0] + 3_600_000 - now) / 1000));
+    realtimeMintTimestamps.set(userId, recent);
+    return { ok: false, retryAfterSec };
+  }
+  recent.push(now);
+  realtimeMintTimestamps.set(userId, recent);
+  return { ok: true };
+}
+
 export function registerVoiceRoutes(app: Express) {
   // ── 1. Binary Audio Stream for a Lesson Unit (supports HTTP Range 206 for iOS lock-screen & CarPlay!) ──
   app.get("/api/tts/stream/:unitId", isAuthenticated, async (req: any, res: Response) => {
@@ -664,6 +682,7 @@ export function registerVoiceRoutes(app: Express) {
               voice: rtVoice,
               instructions,
               modalities: ["audio", "text"],
+              max_response_output_tokens: 450,
               turn_detection: {
                 type: "server_vad",
                 threshold: 0.5,
@@ -695,9 +714,16 @@ export function registerVoiceRoutes(app: Express) {
           });
         }
 
-        // Prepaid Credits metered session (budget-capped upfront so no runaway open call can lose money!)
-        const budgetMin = Math.min(10, Math.max(1, parsed.data.budgetMinutes));
-        const estRawUsd = budgetMin * 0.045; // conservative mini realtime rate
+        // Prepaid Credits metered session (budget-capped upfront + per-user hourly mint cap)
+        const mintRl = checkRealtimeMintRateLimit(userId);
+        if (!mintRl.ok) {
+          return res.status(429).json({
+            error: "CREDITS_RATE_LIMITED",
+            message: `Too many live WebRTC voice sessions this hour. Retry in ${mintRl.retryAfterSec}s or use Hands-Free Whisper mode.`,
+          });
+        }
+        const budgetMin = Math.min(5, Math.max(1, parsed.data.budgetMinutes));
+        const estRawUsd = budgetMin * 0.06; // conservative mini realtime rate incl. growing context audio
         const metered = await executeMeteredCreditAction({
           userId,
           modality: "audio_realtime",

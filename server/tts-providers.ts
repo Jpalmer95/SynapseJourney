@@ -12,6 +12,7 @@ import { createHash } from "crypto";
 import {
   executeMeteredCreditAction,
   estimateTtsCostMicros,
+  isConfiguredSecret,
   isCreditsTtsEconomyConfigured,
   isCreditsTtsExpressiveConfigured,
   resolveAudioTtsRateSpec,
@@ -665,8 +666,12 @@ export async function synthesizeUnifiedTts(req: UnifiedTtsRequest): Promise<Unif
     }
     const spec = resolveAudioTtsRateSpec("expressive");
     const est = estimateTtsCostMicros({ charCount, tier: "expressive" });
-    const inworldKey = process.env.INWORLD_API_KEY?.trim();
-    const openAiKey = (process.env.OPENAI_API_KEY || process.env.AI_INTEGRATIONS_OPENAI_API_KEY || "").trim();
+    const inworldKey = isConfiguredSecret(process.env.INWORLD_API_KEY) ? process.env.INWORLD_API_KEY!.trim() : "";
+    const openAiKey = isConfiguredSecret(process.env.OPENAI_API_KEY)
+      ? process.env.OPENAI_API_KEY!.trim()
+      : isConfiguredSecret(process.env.AI_INTEGRATIONS_OPENAI_API_KEY)
+        ? process.env.AI_INTEGRATIONS_OPENAI_API_KEY!.trim()
+        : "";
 
     const outcome = await executeMeteredCreditAction({
       userId: req.userId,

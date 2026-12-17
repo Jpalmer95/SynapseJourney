@@ -982,7 +982,16 @@ export async function revalidateUnitLinks(unitId: number, content: unknown): Pro
 export async function preTTSForUnit(userId: string, unitId: number, content: unknown, isNextGen: boolean): Promise<void> {
   try {
     const ttsSettings = await storage.getTtsSettings(userId);
-    if (!ttsSettings.voicePreset || ttsSettings.voicePreset === "browser" || ttsSettings.voicePreset === "kokoro") return;
+    if (
+      !ttsSettings.voicePreset ||
+      ttsSettings.voicePreset === "browser" ||
+      ttsSettings.voicePreset === "kokoro" ||
+      ttsSettings.voicePreset === "synapse_cloud" ||
+      ttsSettings.voicePreset === "synapse_expressive" ||
+      ttsSettings.voicePreset === "byoc_tts"
+    ) {
+      return;
+    }
 
     const { hashVoiceConfig, hashBase64, generateTTSAudio } = await import("../tts-service");
     // Only include referenceAudio in hash when preset is "custom" — must match /api/tts/generate and /api/tts/cache-status
