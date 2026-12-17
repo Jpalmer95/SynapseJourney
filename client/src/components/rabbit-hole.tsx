@@ -3333,15 +3333,22 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
             )}
 
             {coursePlan?.planJson?.recommendedOER && coursePlan.planJson.recommendedOER.length > 0 && (
-              <div className="rounded-lg border border-border/60 bg-muted/30 p-3 space-y-2" data-testid="section-oer-links">
-                <div className="flex items-center gap-2 text-sm font-medium">
-                  <GraduationCap className="h-4 w-4 text-primary" />
-                  Open resources
+              <div className="rounded-lg border border-border/60 bg-muted/30 p-3 space-y-2 overflow-hidden min-w-0" data-testid="section-oer-links">
+                <div className="flex flex-wrap items-start gap-2 text-sm font-medium min-w-0">
+                  <span className="inline-flex items-center gap-1.5 shrink-0">
+                    <GraduationCap className="h-4 w-4 text-primary shrink-0" />
+                    Open resources
+                  </span>
                   {coursePlan.planJson.scope && (
-                    <Badge variant="outline" className="text-[10px] capitalize">{coursePlan.planJson.scope}</Badge>
+                    <Badge
+                      variant="outline"
+                      className="text-[10px] capitalize whitespace-normal break-words text-left max-w-full leading-snug h-auto py-0.5"
+                    >
+                      {coursePlan.planJson.scope}
+                    </Badge>
                   )}
                 </div>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-2 min-w-0">
                   {coursePlan.planJson.recommendedOER.slice(0, 5).map((oer, i) => (
                     <a
                       key={`${oer.url}-${i}`}
@@ -3349,10 +3356,10 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
                       target="_blank"
                       rel="noopener noreferrer"
                       title={oer.reason}
-                      className="text-xs inline-flex items-center gap-1 px-2 py-1 rounded-md border border-border/70 hover:border-primary/40 hover:bg-primary/5 transition-colors"
+                      className="text-xs inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-border/70 hover:border-primary/40 hover:bg-primary/5 transition-colors max-w-full whitespace-normal break-words"
                     >
-                      <ExternalLink className="h-3 w-3" />
-                      {oer.name}
+                      <ExternalLink className="h-3 w-3 shrink-0" />
+                      <span className="break-words">{oer.name}</span>
                     </a>
                   ))}
                 </div>
@@ -3409,10 +3416,10 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
             animate={{ opacity: 1, y: 0 }}
             className="mb-8"
           >
-            <div className="flex flex-wrap items-start justify-between gap-4 mb-4">
-              <div className="flex-1 min-w-0 space-y-2">
-                <h2 className="text-3xl md:text-4xl font-bold">{topic.title}</h2>
-                <p className="text-lg text-muted-foreground">{topic.description}</p>
+            <div className="space-y-3 mb-4 min-w-0">
+              <div className="w-full min-w-0 space-y-2">
+                <h2 className="text-3xl md:text-4xl font-bold leading-tight break-words">{topic.title}</h2>
+                <p className="text-base sm:text-lg text-muted-foreground leading-relaxed break-words">{topic.description}</p>
                 {/* Academic Provenance & Freshness Colophon */}
                 <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] text-muted-foreground" data-testid="strip-course-provenance">
                   {(() => {
@@ -3455,7 +3462,7 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
                   })()}
                 </div>
               </div>
-              <div className="flex flex-wrap items-center gap-2 shrink-0 mt-1">
+              <div className="flex flex-wrap items-center gap-2 pt-1">
                 <Button
                   type="button"
                   variant="outline"
