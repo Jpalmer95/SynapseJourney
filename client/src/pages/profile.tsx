@@ -95,9 +95,11 @@ export function ProfilePage() {
     {
       id: number;
       topicId: number;
-      topicTitle?: string;
-      posterJson: any;
-      createdAt: string;
+      topicTitle?: string | null;
+      posterData?: any;
+      posterJson?: any;
+      generatedAt?: string;
+      createdAt?: string;
     }[]
   >({
     queryKey: ["/api/learn/posters"],
@@ -328,36 +330,48 @@ export function ProfilePage() {
                 </div>
               ) : (
                 <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
-                  {timeline.slice(0, 20).map((ev) => (
-                    <div
-                      key={ev.id}
-                      className="p-2.5 rounded-lg border border-border/50 bg-background/50 flex items-start justify-between gap-2 text-xs"
-                    >
-                      <div className="space-y-0.5">
-                        <div className="flex items-center gap-1.5">
-                          <Badge variant="outline" className="text-[10px] uppercase">
-                            {ev.eventType.replace(/_/g, " ")}
-                          </Badge>
-                          {ev.topicId && (
-                            <Link href={`/rabbit-hole?topic=${ev.topicId}`}>
-                              <span className="font-medium text-primary hover:underline cursor-pointer">
-                                {ev.topicTitle || `Topic #${ev.topicId}`}
+                  {timeline.slice(0, 20).map((ev) => {
+                    const resolvedTitle =
+                      ev.topicTitle ||
+                      ev.metadata?.topicTitle ||
+                      ev.metadata?.pathwayTitle ||
+                      ev.metadata?.conceptTitle ||
+                      (ev.topicId ? `Topic #${ev.topicId}` : null);
+                    return (
+                      <div
+                        key={ev.id}
+                        className="p-2.5 rounded-lg border border-border/50 bg-background/50 flex items-start justify-between gap-2 text-xs"
+                      >
+                        <div className="space-y-0.5 min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Badge variant="outline" className="text-[10px] uppercase shrink-0">
+                              {ev.eventType.replace(/_/g, " ")}
+                            </Badge>
+                            {ev.topicId ? (
+                              <Link href={`/rabbit-hole?topic=${ev.topicId}`}>
+                                <span className="font-medium text-primary hover:underline cursor-pointer break-words">
+                                  {resolvedTitle}
+                                </span>
+                              </Link>
+                            ) : resolvedTitle ? (
+                              <span className="font-medium text-foreground break-words">
+                                {resolvedTitle}
                               </span>
-                            </Link>
+                            ) : null}
+                          </div>
+                          {ev.metadata?.unitTitle && (
+                            <p className="text-muted-foreground">Unit: {ev.metadata.unitTitle}</p>
+                          )}
+                          {ev.metadata?.goalText && (
+                            <p className="text-muted-foreground">Goal: {ev.metadata.goalText}</p>
                           )}
                         </div>
-                        {ev.metadata?.unitTitle && (
-                          <p className="text-muted-foreground">Unit: {ev.metadata.unitTitle}</p>
-                        )}
-                        {ev.metadata?.goalText && (
-                          <p className="text-muted-foreground">Goal: {ev.metadata.goalText}</p>
-                        )}
+                        <span className="text-[10px] text-muted-foreground shrink-0 whitespace-nowrap">
+                          {formatDistanceToNow(new Date(ev.createdAt), { addSuffix: true })}
+                        </span>
                       </div>
-                      <span className="text-[10px] text-muted-foreground shrink-0">
-                        {formatDistanceToNow(new Date(ev.createdAt), { addSuffix: true })}
-                      </span>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </CardContent>
@@ -374,13 +388,17 @@ export function ProfilePage() {
               </CardTitle>
             </CardHeader>
             <CardContent className="grid gap-4 md:grid-cols-2">
-              {posters.map((p) => (
-                <CoursePoster
-                  key={p.id}
-                  poster={p.posterJson}
-                  topicTitle={p.topicTitle || `Topic #${p.topicId}`}
-                />
-              ))}
+              {posters.map((p) => {
+                const posterPayload = p.posterData || p.posterJson;
+                if (!posterPayload) return null;
+                return (
+                  <CoursePoster
+                    key={p.id}
+                    poster={posterPayload}
+                    topicTitle={p.topicTitle || posterPayload?.title || `Topic #${p.topicId}`}
+                  />
+                );
+              })}
             </CardContent>
           </Card>
         )}

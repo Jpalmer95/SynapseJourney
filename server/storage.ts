@@ -443,7 +443,7 @@ export interface IStorage {
   getUserLearningGoals(userId: string, status?: string): Promise<LearningGoal[]>;
   updateLearningGoal(id: number, userId: string, updates: Partial<LearningGoal>): Promise<LearningGoal | undefined>;
   recordTimelineEvent(data: InsertLearningTimelineEvent): Promise<LearningTimelineEvent>;
-  getUserTimeline(userId: string, limit?: number): Promise<LearningTimelineEvent[]>;
+  getUserTimeline(userId: string, limit?: number): Promise<(LearningTimelineEvent & { topicTitle: string | null })[]>;
   getTopicLearningPrefs(userId: string, topicId: number): Promise<TopicLearningPrefs | undefined>;
   upsertTopicLearningPrefs(userId: string, topicId: number, prefs: Partial<InsertTopicLearningPrefs>): Promise<TopicLearningPrefs>;
   touchUserProgressResume(userId: string, topicId: number, unitId: number): Promise<void>;
@@ -473,7 +473,7 @@ export interface IStorage {
   updateLessonSection(userId: string, unitId: number, lastSection: string): Promise<void>;
   saveCoursePoster(data: InsertCoursePoster): Promise<CoursePoster>;
   getCoursePoster(userId: string, topicId: number): Promise<CoursePoster | undefined>;
-  getUserCoursePosters(userId: string): Promise<CoursePoster[]>;
+  getUserCoursePosters(userId: string): Promise<(CoursePoster & { topicTitle: string | null })[]>;
   createUserAccessToken(data: InsertUserAccessToken): Promise<UserAccessToken>;
   listUserAccessTokens(userId: string): Promise<UserAccessToken[]>;
   revokeUserAccessToken(id: number, userId: string): Promise<boolean>;
@@ -3305,11 +3305,22 @@ export class DatabaseStorage implements IStorage {
     return created;
   }
 
-  async getUserTimeline(userId: string, limit = 50): Promise<LearningTimelineEvent[]> {
-    return db.select().from(learningTimeline)
+  async getUserTimeline(userId: string, limit = 50): Promise<(LearningTimelineEvent & { topicTitle: string | null })[]> {
+    const rows = await db
+      .select({
+        event: learningTimeline,
+        topicTitle: topics.title,
+      })
+      .from(learningTimeline)
+      .leftJoin(topics, eq(learningTimeline.topicId, topics.id))
       .where(eq(learningTimeline.userId, userId))
       .orderBy(desc(learningTimeline.createdAt))
       .limit(limit);
+
+    return rows.map((r) => ({
+      ...r.event,
+      topicTitle: r.topicTitle ?? null,
+    }));
   }
 
   private topicTechLevelColEnsured = false;
@@ -3604,10 +3615,21 @@ export class DatabaseStorage implements IStorage {
     return poster;
   }
 
-  async getUserCoursePosters(userId: string): Promise<CoursePoster[]> {
-    return db.select().from(coursePosters)
+  async getUserCoursePosters(userId: string): Promise<(CoursePoster & { topicTitle: string | null })[]> {
+    const rows = await db
+      .select({
+        poster: coursePosters,
+        topicTitle: topics.title,
+      })
+      .from(coursePosters)
+      .leftJoin(topics, eq(coursePosters.topicId, topics.id))
       .where(eq(coursePosters.userId, userId))
       .orderBy(desc(coursePosters.generatedAt));
+
+    return rows.map((r) => ({
+      ...r.poster,
+      topicTitle: r.topicTitle ?? null,
+    }));
   }
 
   async createUserAccessToken(data: InsertUserAccessToken): Promise<UserAccessToken> {
