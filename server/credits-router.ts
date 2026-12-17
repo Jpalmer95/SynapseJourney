@@ -25,6 +25,14 @@ async function getDb() {
 
 export const MICROS_PER_USD = 1_000_000;
 
+export type CreditModality =
+  | "text"
+  | "audio_tts"
+  | "audio_stt"
+  | "audio_realtime"
+  | "image"
+  | "3d";
+
 export type CreditInferenceMode =
   | "technical_course"
   | "general_course"
@@ -32,7 +40,13 @@ export type CreditInferenceMode =
   | "tutor_socratic"
   | "tutor_feynman"
   | "code_translate"
-  | "quiz_distill";
+  | "quiz_distill"
+  | "tts_economy"
+  | "tts_expressive"
+  | "voice_stt"
+  | "voice_realtime"
+  | "image_cheatsheet"
+  | "asset_3d_trophy";
 
 export type CreditTierPreference = "economy" | "balanced" | "frontier";
 
@@ -52,11 +66,11 @@ export const CREDIT_PACKS: readonly CreditPack[] = [
     name: "Starter Pack",
     priceCents: 500,
     creditMicros: 5 * MICROS_PER_USD,
-    tagline: "Zero-setup prepaid credits · Never expires",
+    tagline: "One unified wallet for text, neural audio & voice · Never expires",
     estimates: [
-      "~2–4 full Frontier STEM courses (Gemini 4 Neon) or ~15–25 General courses",
-      "~600–1,000 Balanced Socratic / Feynman tutor turns",
-      "~400+ MATLAB / Mathematica code translations",
+      "~2–4 Frontier STEM courses (Gemini 4 Neon) or ~15–25 General courses",
+      "~50 hours of neural roadtrip course audio (Synapse Cloud Kokoro, ~$0.10/hr)",
+      "~600–1,000 Balanced Socratic / Feynman tutor turns or ~80+ min live voice tutor",
     ],
   },
   {
@@ -65,11 +79,11 @@ export const CREDIT_PACKS: readonly CreditPack[] = [
     priceCents: 1500,
     creditMicros: 15 * MICROS_PER_USD,
     badge: "Most Popular",
-    tagline: "Built for deep multi-course study & research · Never expires",
+    tagline: "Built for deep multi-course study, roadtrip audio & tutoring · Never expires",
     estimates: [
-      "~7–12 full Frontier STEM courses (Gemini 4 Neon) or ~50–75 General courses",
-      "~1,800–3,000 Balanced Socratic / Feynman tutor turns",
-      "~1,200+ MATLAB / Mathematica code translations",
+      "~7–12 Frontier STEM courses or ~50–75 General courses",
+      "~150 hours of preloaded neural audiobook courses",
+      "~1,800–3,000 Balanced tutor turns + live voice tutoring & future visual cheat sheets",
     ],
   },
   {
@@ -77,11 +91,11 @@ export const CREDIT_PACKS: readonly CreditPack[] = [
     name: "Research Pack",
     priceCents: 4000,
     creditMicros: 40 * MICROS_PER_USD,
-    tagline: "Heavy frontier curriculum & Frontier-tier tutoring · Never expires",
+    tagline: "Heavy frontier curriculum, Frontier tutoring & unlimited listening · Never expires",
     estimates: [
-      "~20–35 full Frontier STEM courses (Gemini 4 Neon)",
-      "~800–1,200 Frontier tutor turns (or ~5,000+ Balanced turns)",
-      "Ideal for faculty, labs & deep multi-topic research",
+      "~20–35 Frontier STEM courses (Gemini 4 Neon)",
+      "~400 hours of neural course audio + expressive voice tutoring",
+      "Unified across all current & upcoming modalities (visual cheat sheets, 3D trophies)",
     ],
   },
 ] as const;
@@ -119,6 +133,9 @@ export interface PlatformCreditModelOverrides {
   code_translate?: string;
   code_fallback?: string;
   quiz_distill?: string;
+  tts_economy?: string;
+  tts_expressive?: string;
+  voice_realtime?: string;
 }
 
 export interface PlatformCreditConfig {
@@ -295,6 +312,9 @@ export async function savePlatformCreditConfig(params: {
     "code_translate",
     "code_fallback",
     "quiz_distill",
+    "tts_economy",
+    "tts_expressive",
+    "voice_realtime",
   ];
   for (const k of allowedKeys) {
     const val = params.modelOverrides?.[k];
@@ -372,6 +392,9 @@ export function getEnvDefaultCreditModels(): Required<PlatformCreditModelOverrid
     code_translate: process.env.OPENROUTER_MODEL_CODE_TRANSLATE || "google/gemini-2.5-flash",
     code_fallback: process.env.OPENROUTER_MODEL_CODE_FALLBACK || "google/gemini-4-neon",
     quiz_distill: process.env.OPENROUTER_MODEL_QUIZ_DISTILL || "google/gemini-2.5-flash-lite",
+    tts_economy: process.env.SYNAPSE_TTS_ECONOMY_MODEL || "hexgrad/Kokoro-82M",
+    tts_expressive: process.env.SYNAPSE_TTS_EXPRESSIVE_MODEL || "gpt-4o-mini-tts",
+    voice_realtime: process.env.SYNAPSE_VOICE_REALTIME_MODEL || "gemini-2.5-flash-native-audio-preview",
   };
 }
 
@@ -579,7 +602,8 @@ export async function resolveLiveDynamicModeSpec(
 }
 
 export function getPublicModeRoutingTable(tier: CreditTierPreference = "balanced") {
-  const modes: CreditInferenceMode[] = [
+  type TextMode = "technical_course" | "general_course" | "tutor_direct" | "tutor_socratic" | "tutor_feynman" | "code_translate" | "quiz_distill";
+  const modes: TextMode[] = [
     "technical_course",
     "general_course",
     "tutor_socratic",
@@ -588,7 +612,7 @@ export function getPublicModeRoutingTable(tier: CreditTierPreference = "balanced
     "quiz_distill",
   ];
   const typicalBudgets: Record<
-    CreditInferenceMode,
+    TextMode,
     { inTok: number; outTok: number; unitLabel: string }
   > = {
     technical_course: { inTok: 1800, outTok: 3500, unitLabel: "lesson" },
@@ -624,11 +648,175 @@ export function isCreditsInferenceConfigured(): boolean {
   return Boolean(process.env.OPENROUTER_CREDITS_API_KEY?.trim());
 }
 
+export function isCreditsTtsEconomyConfigured(): boolean {
+  return Boolean(
+    process.env.DEEPINFRA_API_KEY?.trim() ||
+    process.env.SYNAPSE_TTS_API_KEY?.trim(),
+  );
+}
+
+export function isCreditsTtsExpressiveConfigured(): boolean {
+  const key = process.env.OPENAI_API_KEY?.trim() || process.env.AI_INTEGRATIONS_OPENAI_API_KEY?.trim() || "";
+  const hasRealOpenAi = Boolean(key && !/^(placeholder|dummy|changeme|your[_-]?key|sk-dummy)/i.test(key));
+  return Boolean(process.env.INWORLD_API_KEY?.trim() || hasRealOpenAi);
+}
+
+export function isCreditsRealtimeVoiceConfigured(): boolean {
+  const openAiKey = process.env.OPENAI_API_KEY?.trim() || "";
+  const hasRealOpenAi = Boolean(openAiKey && !/^(placeholder|dummy|changeme|your[_-]?key|sk-dummy)/i.test(openAiKey));
+  return Boolean(
+    process.env.GEMINI_REALTIME_API_KEY?.trim() ||
+    process.env.GEMINI_API_KEY?.trim() ||
+    hasRealOpenAi,
+  );
+}
+
+export interface AudioTtsRateSpec {
+  tier: "economy" | "expressive";
+  provider: string;
+  model: string;
+  rawUsdPer1MChars: number;
+  label: string;
+  description: string;
+}
+
+export function resolveAudioTtsRateSpec(tier: "economy" | "expressive" = "economy"): AudioTtsRateSpec {
+  const ov = runtimeConfigCache.modelOverrides || {};
+  const defaults = getEnvDefaultCreditModels();
+  if (tier === "expressive") {
+    const model = ov.tts_expressive?.trim() || defaults.tts_expressive;
+    const rawRate = Number(process.env.SYNAPSE_TTS_EXPRESSIVE_USD_PER_1M_CHARS || "15.0");
+    return {
+      tier: "expressive",
+      provider: process.env.INWORLD_API_KEY?.trim() ? "inworld" : "openai",
+      model,
+      rawUsdPer1MChars: Number.isFinite(rawRate) && rawRate > 0 ? rawRate : 15.0,
+      label: "Synapse Expressive Voice (Pro)",
+      description: "Emotion & tutor style-directed cloud speech for interactive tutoring.",
+    };
+  }
+  const model = ov.tts_economy?.trim() || defaults.tts_economy;
+  const rawRate = Number(process.env.SYNAPSE_TTS_ECONOMY_USD_PER_1M_CHARS || "1.05");
+  return {
+    tier: "economy",
+    provider: process.env.SYNAPSE_TTS_API_URL?.trim() ? "custom_cloud" : "deepinfra",
+    model,
+    rawUsdPer1MChars: Number.isFinite(rawRate) && rawRate > 0 ? rawRate : 1.05,
+    label: "Synapse Cloud Voice (Kokoro-82M)",
+    description: "Ultra-low-cost neural MP3/Opus streaming (~$0.10/hr retail · iPhone/CarPlay/Tesla ready).",
+  };
+}
+
+/**
+ * Pure, deterministic retail cost math for ANY metered modality (audio TTS, STT,
+ * realtime voice, future image cheat-sheets, 3D completion trophies).
+ * Guarantees the hard >= 1.35x profit floor and non-zero integer micro-dollars.
+ */
+export function computeMeteredChargeMicros(params: {
+  rawCostUsd: number;
+  markup?: number;
+  minRetailMicros?: number;
+}): { rawCostMicros: number; retailCostMicros: number; effectiveMarkup: number } {
+  const requestedMarkup = params.markup ?? getCreditsMarkupMultiplier();
+  const effectiveMarkup = Math.min(MAX_MARKUP_CEILING, Math.max(MIN_PROFIT_MARKUP_FLOOR, requestedMarkup));
+  const safeRawUsd = Number.isFinite(params.rawCostUsd) && params.rawCostUsd > 0 ? params.rawCostUsd : 0;
+  const rawCostMicros = Math.max(10, Math.ceil(safeRawUsd * MICROS_PER_USD));
+  const minFloor = params.minRetailMicros ?? 50; // min $0.00005 per metered op
+  const retailCostMicros = Math.max(minFloor, Math.ceil(rawCostMicros * effectiveMarkup));
+  return { rawCostMicros, retailCostMicros, effectiveMarkup };
+}
+
+export function estimateTtsCostMicros(params: {
+  charCount: number;
+  tier?: "economy" | "expressive";
+  markup?: number;
+}): {
+  charCount: number;
+  tier: "economy" | "expressive";
+  provider: string;
+  model: string;
+  rawCostUsd: number;
+  rawCostMicros: number;
+  retailCostMicros: number;
+  retailCostUsd: number;
+  effectiveMarkup: number;
+} {
+  const tier = params.tier || "economy";
+  const spec = resolveAudioTtsRateSpec(tier);
+  const safeChars = Math.max(0, Math.floor(params.charCount || 0));
+  const rawCostUsd = (safeChars / 1_000_000) * spec.rawUsdPer1MChars;
+  const { rawCostMicros, retailCostMicros, effectiveMarkup } = computeMeteredChargeMicros({
+    rawCostUsd,
+    markup: params.markup,
+    minRetailMicros: safeChars > 0 ? 50 : 0,
+  });
+  return {
+    charCount: safeChars,
+    tier,
+    provider: spec.provider,
+    model: spec.model,
+    rawCostUsd,
+    rawCostMicros: safeChars > 0 ? rawCostMicros : 0,
+    retailCostMicros: safeChars > 0 ? retailCostMicros : 0,
+    retailCostUsd: Number(((safeChars > 0 ? retailCostMicros : 0) / MICROS_PER_USD).toFixed(5)),
+    effectiveMarkup,
+  };
+}
+
+export function getPublicMultimodalRoutingTable() {
+  const markup = getCreditsMarkupMultiplier();
+  const econ = resolveAudioTtsRateSpec("economy");
+  const expr = resolveAudioTtsRateSpec("expressive");
+  // Typical 1-hour course narration ≈ 45,000 chars; 1 lesson ≈ 4,000 chars
+  const econLesson = estimateTtsCostMicros({ charCount: 4_000, tier: "economy", markup });
+  const econHour = estimateTtsCostMicros({ charCount: 45_000, tier: "economy", markup });
+  const exprLesson = estimateTtsCostMicros({ charCount: 4_000, tier: "expressive", markup });
+  const realtimeMin = computeMeteredChargeMicros({ rawCostUsd: 0.025, markup });
+  return [
+    {
+      modality: "audio_tts" as CreditModality,
+      mode: "tts_economy" as CreditInferenceMode,
+      label: econ.label,
+      model: econ.model,
+      provider: econ.provider,
+      configured: isCreditsTtsEconomyConfigured(),
+      unitLabel: "lesson (~4k chars)",
+      estTypicalCallUsd: Number(econLesson.retailCostUsd.toFixed(4)),
+      estHourlyUsd: Number(econHour.retailCostUsd.toFixed(4)),
+      description: econ.description,
+    },
+    {
+      modality: "audio_tts" as CreditModality,
+      mode: "tts_expressive" as CreditInferenceMode,
+      label: expr.label,
+      model: expr.model,
+      provider: expr.provider,
+      configured: isCreditsTtsExpressiveConfigured(),
+      unitLabel: "lesson (~4k chars)",
+      estTypicalCallUsd: Number(exprLesson.retailCostUsd.toFixed(4)),
+      estHourlyUsd: Number((exprLesson.retailCostUsd * 11.25).toFixed(4)),
+      description: expr.description,
+    },
+    {
+      modality: "audio_realtime" as CreditModality,
+      mode: "voice_realtime" as CreditInferenceMode,
+      label: "Full-Duplex Live Voice Tutor",
+      model: runtimeConfigCache.modelOverrides?.voice_realtime?.trim() || getEnvDefaultCreditModels().voice_realtime,
+      provider: process.env.GEMINI_REALTIME_API_KEY?.trim() || process.env.GEMINI_API_KEY?.trim() ? "gemini_live" : "openai_realtime",
+      configured: isCreditsRealtimeVoiceConfigured(),
+      unitLabel: "minute",
+      estTypicalCallUsd: Number((realtimeMin.retailCostMicros / MICROS_PER_USD).toFixed(4)),
+      estHourlyUsd: Number(((realtimeMin.retailCostMicros * 60) / MICROS_PER_USD).toFixed(2)),
+      description: "Low-latency interactive WebRTC voice tutoring with natural barge-in.",
+    },
+  ];
+}
+
 export function isStripeCheckoutConfigured(): boolean {
   return Boolean(
     process.env.STRIPE_SECRET_KEY?.trim() &&
       process.env.STRIPE_WEBHOOK_SECRET?.trim() &&
-      isCreditsInferenceConfigured(),
+      (isCreditsInferenceConfigured() || isCreditsTtsEconomyConfigured()),
   );
 }
 
@@ -1154,6 +1342,103 @@ export async function executeCreditBackedChat(params: {
 }
 
 /**
+ * Generic, modality-agnostic credit-backed execution primitive.
+ * Works identically for Audio TTS, STT, Full-Duplex Realtime Voice, and future
+ * visual Cheat Sheets / 3D Trophies — atomic Reserve -> Execute -> Settle/Refund
+ * with the live profit-margin regulator and single-call circuit breaker.
+ */
+export async function executeMeteredCreditAction<T>(params: {
+  userId: string;
+  modality: CreditModality;
+  mode: CreditInferenceMode;
+  modelUsed: string;
+  estimatedRawUsd: number;
+  description: string;
+  skipRateLimit?: boolean;
+  run: () => Promise<{
+    result: T;
+    actualRawUsd?: number;
+    promptUnits?: number;
+    outputUnits?: number;
+  }>;
+}): Promise<{
+  result: T;
+  chargedMicros: number;
+  rawCostMicros: number;
+  balanceAfterMicros: number;
+}> {
+  await ensurePlatformCreditConfigLoaded();
+
+  if (!params.skipRateLimit) {
+    const rl = checkAndRecordCreditRateLimit(params.userId);
+    if (!rl.ok) {
+      throw new Error(`CREDITS_RATE_LIMITED: Too many requests. Please retry in ${rl.retryAfterSec}s.`);
+    }
+  }
+
+  const markup = getCreditsMarkupMultiplier();
+  const maxSingleCallRawUsd = getMaxSingleCallRawUsd();
+  const reserveRawUsd = Math.max(0.00001, params.estimatedRawUsd * RESERVE_VOLATILITY_BUFFER);
+
+  if (reserveRawUsd > maxSingleCallRawUsd) {
+    throw new Error(
+      `CREDITS_PRICE_GUARD: Estimated upstream ${params.modality} cost ($${reserveRawUsd.toFixed(4)}) exceeds platform safety cap ($${maxSingleCallRawUsd.toFixed(2)}).`,
+    );
+  }
+
+  const reserveCalc = computeMeteredChargeMicros({ rawCostUsd: reserveRawUsd, markup });
+  const reserveMicros = reserveCalc.retailCostMicros;
+  const reserved = await reserveCreditsAtomic(params.userId, reserveMicros);
+  if (!reserved) {
+    const summary = await getUserCreditSummary(params.userId);
+    throw new Error(
+      `INSUFFICIENT_CREDITS: Need at least $${(reserveMicros / MICROS_PER_USD).toFixed(4)} in prepaid credits (balance: $${(summary.balanceMicros / MICROS_PER_USD).toFixed(4)}). Top up in Settings or use a free/BYOC voice.`,
+    );
+  }
+
+  let execOutcome: {
+    result: T;
+    actualRawUsd?: number;
+    promptUnits?: number;
+    outputUnits?: number;
+  };
+  try {
+    execOutcome = await params.run();
+  } catch (err) {
+    await releaseReservationAtomic(params.userId, reserveMicros).catch((re) =>
+      console.error(`[Credits:${params.modality}] Failed to release reservation:`, re),
+    );
+    throw err;
+  }
+
+  const finalRawUsd =
+    typeof execOutcome.actualRawUsd === "number" && Number.isFinite(execOutcome.actualRawUsd) && execOutcome.actualRawUsd >= 0
+      ? execOutcome.actualRawUsd
+      : params.estimatedRawUsd;
+  const finalCharge = computeMeteredChargeMicros({ rawCostUsd: finalRawUsd, markup });
+
+  const settled = await settleReservationAtomic({
+    userId: params.userId,
+    reserveMicros,
+    actualRetailMicros: finalCharge.retailCostMicros,
+    rawCostMicros: finalCharge.rawCostMicros,
+    markup: finalCharge.effectiveMarkup,
+    mode: params.mode,
+    modelUsed: params.modelUsed,
+    promptTokens: Math.max(0, Math.round(execOutcome.promptUnits || 0)),
+    completionTokens: Math.max(0, Math.round(execOutcome.outputUnits || 0)),
+    description: params.description,
+  });
+
+  return {
+    result: execOutcome.result,
+    chargedMicros: settled.chargedMicros,
+    rawCostMicros: finalCharge.rawCostMicros,
+    balanceAfterMicros: settled.balanceAfterMicros,
+  };
+}
+
+/**
  * AIProvider adapter backed by Prepaid Credits so existing routes (chat, code translation,
  * course generation) can invoke it transparently with full provenance reporting.
  */
@@ -1263,7 +1548,7 @@ export async function createStripeCreditCheckoutSession(params: {
   form.set("line_items[0][price_data][product_data][name]", `SynapseJourney Prepaid Credits — ${params.pack.name}`);
   form.set(
     "line_items[0][price_data][product_data][description]",
-    `$${(params.pack.priceCents / 100).toFixed(2)} non-expiring prepaid AI credits (course generation, Socratic/Feynman tutor, code translation).`,
+    `$${(params.pack.priceCents / 100).toFixed(2)} non-expiring unified prepaid credits (course generation, Socratic/Feynman tutor, neural roadtrip audio, live voice tutoring & future modalities).`,
   );
   form.set("metadata[userId]", params.userId);
   form.set("metadata[packId]", params.pack.id);

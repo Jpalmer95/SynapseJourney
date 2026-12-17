@@ -74,11 +74,12 @@ import {
 } from "@/components/ui/dialog";
 import { AiChat } from "@/components/ai-chat";
 import { TTSButton } from "@/components/tts-button";
+import { CourseAudioBar } from "@/components/course-audio-bar";
 import { MermaidDiagram } from "@/components/mermaid";
 import { LessonMarkdown } from "@/components/lesson-markdown";
 import { CodeSandbox } from "@/components/code-sandbox";
 import { CoursePoster, type CoursePosterData } from "@/components/course-poster";
-import { useTTS, type TTSSection } from "@/hooks/use-tts";
+import { useTTS, type TTSSection, type CourseAudioQueueItem } from "@/hooks/use-tts";
 import { cn } from "@/lib/utils";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
@@ -334,6 +335,7 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
     paceMode?: "fast_track" | "balanced" | "rigorous";
     interestFocus?: string;
     technicalLevel?: "beginner" | "intermediate" | "advanced" | "expert" | null;
+    audioPreloadMode?: "off" | "lookahead_2" | "full_course";
   }>({
     queryKey: ["/api/learn/topics", topic.id, "prefs"],
   });
@@ -418,6 +420,7 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
     paceMode?: "fast_track" | "balanced" | "rigorous";
     interestFocus?: string | null;
     technicalLevel?: "beginner" | "intermediate" | "advanced" | "expert" | null;
+    audioPreloadMode?: "off" | "lookahead_2" | "full_course";
   }) => {
     try {
       if (patch.depthMode) localStorage.setItem(`synapse_depth_${topic.id}`, patch.depthMode);
@@ -1172,6 +1175,49 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
     return list;
   }, [availableDifficulties, unitsByDifficulty, tierLabelsByDifficulty]);
 
+  // Build continuous Course Audio Queue items from all unlocked units with generated content
+  const courseAudioUnits = useMemo((): CourseAudioQueueItem[] => {
+    const items: CourseAudioQueueItem[] = [];
+    for (const u of orderedLinearUnits) {
+      if (u.locked) continue;
+      const c = u.contentJson as Record<string, any> | null | undefined;
+      if (!c) continue;
+      const parts: string[] = [];
+      if (u.difficulty === "nextgen") {
+        if (c.researchContext) parts.push(String(c.researchContext));
+        if (c.industryChallenge?.title) {
+          parts.push(`Industry Challenge: ${c.industryChallenge.title}. ${c.industryChallenge.description || ""}`);
+        }
+      } else {
+        if (c.concept) parts.push(String(c.concept));
+        if (c.analogy) parts.push(`Think of it this way: ${c.analogy}`);
+        if (c.example?.title && c.example?.content) {
+          parts.push(`Example: ${c.example.title}. ${c.example.content}`);
+        }
+        if (Array.isArray(c.keyTakeaways) && c.keyTakeaways.length > 0) {
+          parts.push(`Key takeaways: ${c.keyTakeaways.join(". ")}`);
+        }
+        if (Array.isArray(c.sections)) {
+          for (const s of c.sections) {
+            if (s?.heading) parts.push(`${s.heading}.`);
+            if (Array.isArray(s?.paragraphs)) parts.push(s.paragraphs.join(" "));
+            if (Array.isArray(s?.list)) parts.push(s.list.join(". "));
+          }
+        }
+      }
+      const combined = parts.join(" ").trim();
+      if (combined.length > 0) {
+        items.push({
+          unitId: u.id,
+          title: u.title,
+          text: combined,
+          difficulty: u.difficulty,
+        });
+      }
+    }
+    return items;
+  }, [orderedLinearUnits]);
+
   const mastery = lessonData?.mastery;
   
   const getProgressForDifficulty = (difficulty: string) => {
@@ -1522,6 +1568,9 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
                         : `${selectedUnit.title}. Research Context: ${nextGenContent.researchContext || ""}`
                     }
                     unitId={selectedUnit.id}
+                    topicId={topic.id}
+                    unitTitle={selectedUnit.title}
+                    courseTitle={topic.title}
                     showLabel
                     variant="outline"
                     size="default"
@@ -2085,8 +2134,8 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
                     }}
                   />
                 )}
-                {/* Listen Button / Audio Player */}
-                <div className="flex justify-center">
+                {/* Listen Button / Audio Player + Course Roadtrip Preloader */}
+                <div className="flex flex-col items-center gap-2">
                   <TTSButton
                     text={
                       lessonSections.length > 0
@@ -2094,12 +2143,27 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
                         : `${selectedUnit.title}. ${lessonContent.concept || ""}. ${lessonContent.analogy || ""}. ${lessonContent.example?.title || ""}. ${lessonContent.example?.content || ""}`
                     }
                     unitId={selectedUnit.id}
+                    topicId={topic.id}
+                    unitTitle={selectedUnit.title}
+                    courseTitle={topic.title}
                     showLabel
                     variant="outline"
                     size="default"
                     sections={lessonSections}
                     className={lessonSections.length > 0 ? "w-full" : undefined}
                   />
+                  {courseAudioUnits.length > 0 && (
+                    <CourseAudioBar
+                      topicId={topic.id}
+                      courseTitle={topic.title}
+                      units={courseAudioUnits}
+                      currentUnitId={selectedUnit.id}
+                      audioPreloadMode={topicPrefs?.audioPreloadMode || "off"}
+                      onAudioPreloadModeChange={(mode) => {
+                        void saveTopicPrefs({ audioPreloadMode: mode });
+                      }}
+                    />
+                  )}
                 </div>
 
                 {(quizFirst || depthMode === "speed_run" || contentView === "skim") && (
@@ -3411,11 +3475,25 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
                 </Button>
                 <TTSButton
                   text={`${topic.title}. ${topic.description || ""}. ${orderedLinearUnits.length > 0 ? `Course curriculum (${orderedLinearUnits.length} lessons): ` + orderedLinearUnits.map(u => `Lesson ${u.globalStep}: ${u.title}`).join(". ") : ""}`}
+                  topicId={topic.id}
+                  unitTitle={topic.title}
+                  courseTitle={topic.title}
                   showLabel
                   variant="outline"
                   size="sm"
                   className="shrink-0"
                 />
+                {courseAudioUnits.length > 0 && (
+                  <CourseAudioBar
+                    topicId={topic.id}
+                    courseTitle={topic.title}
+                    units={courseAudioUnits}
+                    audioPreloadMode={topicPrefs?.audioPreloadMode || "off"}
+                    onAudioPreloadModeChange={(mode) => {
+                      void saveTopicPrefs({ audioPreloadMode: mode });
+                    }}
+                  />
+                )}
               </div>
             </div>
 

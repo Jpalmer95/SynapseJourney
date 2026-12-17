@@ -1,4 +1,4 @@
-export type VoiceTier = "local" | "cloud" | "server";
+export type VoiceTier = "credits" | "byoc" | "local" | "cloud" | "server";
 
 /**
  * All 54 Kokoro-82M voice packs (authoritative list from hexgrad/Kokoro-82M).
@@ -66,7 +66,160 @@ export const QWEN_VOICES = [
 export const KOKORO_DEFAULT_VOICE = "af_bella";
 export const QWEN_DEFAULT_VOICE = "Ryan";
 
-export type EnginePreset = "kokoro" | "browser" | "qwen" | "custom";
+export type EnginePreset =
+  | "synapse_cloud"
+  | "synapse_expressive"
+  | "browser"
+  | "kokoro"
+  | "qwen"
+  | "custom"
+  | "byoc_tts";
+
+export type ByocTtsProviderId =
+  | "deepinfra"
+  | "inworld"
+  | "deepgram"
+  | "cartesia"
+  | "openai"
+  | "elevenlabs"
+  | "openai_compat"
+  | "local_server";
+
+export interface ByocTtsProviderMeta {
+  id: ByocTtsProviderId;
+  name: string;
+  pricingHint: string;
+  defaultModel: string;
+  defaultVoice: string;
+  needsUrl: boolean;
+  needsKey: boolean;
+  browserDirect?: boolean;
+  urlPlaceholder?: string;
+}
+
+export const BYOC_TTS_PROVIDERS: readonly ByocTtsProviderMeta[] = [
+  {
+    id: "deepinfra",
+    name: "DeepInfra (Kokoro-82M)",
+    pricingHint: "~$0.99 / 1M chars · best value cloud MP3",
+    defaultModel: "hexgrad/Kokoro-82M",
+    defaultVoice: "af_bella",
+    needsUrl: false,
+    needsKey: true,
+  },
+  {
+    id: "inworld",
+    name: "Inworld Realtime TTS-2",
+    pricingHint: "Free on-demand tier + ~$15/1M Flash · ultra-expressive",
+    defaultModel: "inworld-tts-2-flash",
+    defaultVoice: "Dennis",
+    needsUrl: false,
+    needsKey: true,
+  },
+  {
+    id: "deepgram",
+    name: "Deepgram Aura 2",
+    pricingHint: "$200 starter credit · <200ms voice agent latency",
+    defaultModel: "aura-2-thalia-en",
+    defaultVoice: "aura-2-thalia-en",
+    needsUrl: false,
+    needsKey: true,
+  },
+  {
+    id: "cartesia",
+    name: "Cartesia Sonic 2",
+    pricingHint: "20k credits/mo free · sub-100ms streaming",
+    defaultModel: "sonic-2",
+    defaultVoice: "a0e99841-438c-4a64-b679-ae501e7d6091",
+    needsUrl: false,
+    needsKey: true,
+  },
+  {
+    id: "openai",
+    name: "OpenAI (gpt-4o-mini-tts)",
+    pricingHint: "~$0.015/min · supports style instructions",
+    defaultModel: "gpt-4o-mini-tts",
+    defaultVoice: "coral",
+    needsUrl: false,
+    needsKey: true,
+  },
+  {
+    id: "elevenlabs",
+    name: "ElevenLabs (Flash v2.5)",
+    pricingHint: "Free 10k chars/mo · studio voice cloning",
+    defaultModel: "eleven_flash_v2_5",
+    defaultVoice: "21m00Tcm4TlvDq8ikWAM",
+    needsUrl: false,
+    needsKey: true,
+  },
+  {
+    id: "openai_compat",
+    name: "Custom OpenAI-Compatible TTS",
+    pricingHint: "Any remote HTTPS /v1/audio/speech endpoint",
+    defaultModel: "kokoro",
+    defaultVoice: "af_bella",
+    needsUrl: true,
+    needsKey: false,
+    urlPlaceholder: "https://tts.yourdomain.com/v1/audio/speech",
+  },
+  {
+    id: "local_server",
+    name: "Self-Hosted Local GPU Server",
+    pricingHint: "Free · Kokoro-FastAPI / pagevoice / Qwen3-TTS on localhost or Tailscale",
+    defaultModel: "kokoro",
+    defaultVoice: "af_bella",
+    needsUrl: true,
+    needsKey: false,
+    browserDirect: true,
+    urlPlaceholder: "http://127.0.0.1:8880/v1/audio/speech",
+  },
+] as const;
+
+export type TutorVoiceModeKey = "direct" | "socratic" | "feynman" | "mentor";
+
+export interface TutorVoicePersona {
+  voiceId: string;
+  qwenSpeaker: string;
+  styleDescriptor: string;
+  label: string;
+}
+
+export const DEFAULT_TUTOR_VOICE_PROFILES: Record<TutorVoiceModeKey, TutorVoicePersona> = {
+  socratic: {
+    voiceId: "bm_george",
+    qwenSpeaker: "Uncle_fu",
+    styleDescriptor: "Warm, unhurried, inquisitive mentor asking thoughtful probing questions.",
+    label: "Socratic Mentor (George)",
+  },
+  feynman: {
+    voiceId: "am_puck",
+    qwenSpeaker: "Aiden",
+    styleDescriptor: "Curious, energetic, approachable explainer with playful warmth and plain-English clarity.",
+    label: "Feynman Partner (Puck)",
+  },
+  direct: {
+    voiceId: "am_michael",
+    qwenSpeaker: "Ryan",
+    styleDescriptor: "Clear, crisp, articulate university lecturer — concise, structured, and precise.",
+    label: "Direct Lecturer (Michael)",
+  },
+  mentor: {
+    voiceId: "af_heart",
+    qwenSpeaker: "Serena",
+    styleDescriptor: "Warm, grounded, inspiring career and frontier-trajectory mentor.",
+    label: "Trajectory Mentor (Heart)",
+  },
+};
+
+export interface TutorVoiceSettingsMap {
+  direct?: Partial<TutorVoicePersona>;
+  socratic?: Partial<TutorVoicePersona>;
+  feynman?: Partial<TutorVoicePersona>;
+  mentor?: Partial<TutorVoicePersona>;
+  autoSpeakReplies?: boolean;
+  webrtcPeerUrl?: string;
+  realtimeProvider?: "auto" | "openai_realtime" | "byoc_webrtc";
+}
 
 /**
  * Qwen3-TTS synthesis modes.
@@ -77,6 +230,8 @@ export type EnginePreset = "kokoro" | "browser" | "qwen" | "custom";
 export type QwenMode = "custom_voice" | "voice_design" | "voice_clone";
 
 export function getVoiceTier(presetId: EnginePreset | string): VoiceTier {
+  if (presetId === "synapse_cloud" || presetId === "synapse_expressive") return "credits";
+  if (presetId === "byoc_tts") return "byoc";
   if (presetId === "kokoro") return "local";
   if (presetId === "browser") return "server";
   if (presetId === "qwen" || presetId === "custom") return "cloud";
@@ -92,7 +247,12 @@ export function cleanTextForTTS(raw: string): string {
   let s = raw;
 
   // Replace fenced code blocks with a brief spoken cue
-  s = s.replace(/```[\s\S]*?```/g, " See the code example in the lesson. ");
+  s = s.replace(/```([a-zA-Z0-9_+-]*)\n?[\s\S]*?```/g, (_m, lang) =>
+    lang ? ` See the ${lang} code example in the lesson. ` : " See the code example in the lesson. ",
+  );
+
+  // Replace markdown tables with a clean spoken cue instead of reading pipe characters
+  s = s.replace(/(?:^|\n)\|[^\n]+\|\n\|[\s:|-]+\|(?:\n\|[^\n]+\|)+/g, " Refer to the comparison table in the lesson. ");
 
   // Convert display math $$...$$ and inline math $...$ into readable text
   const cleanLatex = (math: string): string => {
@@ -136,6 +296,14 @@ export function cleanTextForTTS(raw: string): string {
   s = s.replace(/\\\[([\s\S]*?)\\\]/g, (_m, inner) => ` ${cleanLatex(inner)}. `);
   s = s.replace(/\\\(([\s\S]*?)\\\)/g, (_m, inner) => ` ${cleanLatex(inner)} `);
   s = s.replace(/\$([^$\n]+)\$/g, (_m, inner) => ` ${cleanLatex(inner)} `);
+
+  // Common CS / academic shorthand
+  s = s.replace(/\bO\(([^)]{1,24})\)/g, "Big O of $1");
+  s = s.replace(/\be\.g\.,?\s*/gi, "for example, ");
+  s = s.replace(/\bi\.e\.,?\s*/gi, "that is, ");
+  s = s.replace(/\bvs\.?\s+/gi, "versus ");
+  s = s.replace(/\bFig\.\s*(\d+)/gi, "Figure $1");
+  s = s.replace(/\bEq\.\s*(\d+)/gi, "Equation $1");
 
   // Strip markdown links [label](url) -> label, and bare URLs
   s = s.replace(/\[([^\]]+)\]\((?:https?:\/\/|\/)[^)]+\)/g, "$1");

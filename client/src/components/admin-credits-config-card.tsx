@@ -42,6 +42,9 @@ const MODE_FIELDS: { key: string; label: string; hint: string }[] = [
   { key: "tutor_frontier", label: "Frontier Tier Tutor", hint: "Premium deep-reasoning tutor option" },
   { key: "code_translate", label: "Code Translation", hint: "Python ↔ MATLAB / Mathematica" },
   { key: "quiz_distill", label: "Quizzes & 3D Map Distillation", hint: "On-demand quizzes & chat ledger extraction" },
+  { key: "tts_economy", label: "Cloud Audio TTS (Economy · DeepInfra)", hint: "Default: hexgrad/Kokoro-82M (~$0.99/1M chars raw → ~$0.10/hr retail)" },
+  { key: "tts_expressive", label: "Cloud Audio TTS (Expressive Pro)", hint: "Default: gpt-4o-mini-tts or inworld-tts-2-flash" },
+  { key: "voice_realtime", label: "Full-Duplex Live Voice Tutor", hint: "Default: gemini-2.5-flash-native-audio-preview / gpt-4o-mini-realtime-preview" },
 ];
 
 export function AdminCreditsConfigCard() {

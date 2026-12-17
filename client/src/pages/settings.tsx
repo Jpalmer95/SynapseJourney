@@ -17,6 +17,7 @@ import { PasskeySettings } from "@/components/passkey-settings";
 import { CreditsWalletCard } from "@/components/credits-wallet-card";
 import { AdminCreditsConfigCard } from "@/components/admin-credits-config-card";
 import { CareerProfileSettingsCard } from "@/components/career-compass-card";
+import { VoiceSettingsPanel } from "@/components/voice-settings-panel";
 import { ModelCombobox } from "@/components/model-combobox";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useState, useEffect, useRef } from "react";
@@ -1478,169 +1479,14 @@ export default function SettingsPage() {
             </Card>
           </motion.div>
 
-          {/* Voice & Audio Section */}
+          {/* Voice & Audio Section (5-Tier Roadtrip Audio + BYOC + Custom Tutor Voices) */}
           <motion.div
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.13 }}
             className="mb-6"
           >
-            <Card>
-              <CardHeader>
-                <div className="flex items-center gap-2">
-                  <Volume2 className="h-5 w-5 text-primary" />
-                  <CardTitle>Voice &amp; Audio</CardTitle>
-                </div>
-                <CardDescription>
-                  Choose a default TTS engine for lesson narration. Your selection is saved and applied to every lesson automatically.
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-6">
-                {ttsLoading ? (
-                  <div className="space-y-3">
-                    <Skeleton className="h-10 w-full" />
-                    <Skeleton className="h-10 w-full" />
-                  </div>
-                ) : (
-                  <>
-                    {/* TTS Engine Selection */}
-                    <div className="space-y-2">
-                      <Label>TTS Engine</Label>
-                      <p className="text-xs text-muted-foreground">
-                        Choose your default text-to-speech engine. Fine-tune the voice inside the Listen button on each lesson.
-                      </p>
-                      <div className="grid grid-cols-1 gap-2 mt-2">
-                        {[
-                          {
-                            id: "kokoro",
-                            label: "Kokoro",
-                            description: "Local WebGPU/WASM model — offline, no token needed",
-                            icon: <Zap className="h-4 w-4 text-emerald-500" />,
-                            badge: <span className="text-[10px] px-1 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 font-medium">Offline</span>,
-                          },
-                          {
-                            id: "browser",
-                            label: "Browser TTS",
-                            description: "Device speech engine — quality depends on your OS",
-                            icon: <Volume2 className="h-4 w-4 text-muted-foreground" />,
-                            badge: null,
-                          },
-                          {
-                            id: "qwen",
-                            label: "Qwen Cloud",
-                            description: "Hugging Face ZeroGPU — high quality; optional HF token improves reliability",
-                            icon: <Cloud className="h-4 w-4 text-blue-500" />,
-                            badge: <span className="text-[10px] px-1 py-0.5 rounded bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 font-medium">Pro</span>,
-                          },
-                        ].map(engine => (
-                          <button
-                            key={engine.id}
-                            onClick={() => setPresetMutation.mutate(engine.id)}
-                            disabled={setPresetMutation.isPending}
-                            className={cn(
-                              "flex items-center gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors",
-                              (localVoicePreset === engine.id || (engine.id === "qwen" && localVoicePreset === "custom"))
-                                ? "border-primary bg-primary/10"
-                                : "border-border hover:border-primary/50 hover:bg-muted/50"
-                            )}
-                            data-testid={`button-settings-voice-${engine.id}`}
-                          >
-                            <div className="shrink-0">{engine.icon}</div>
-                            <div className="flex-1 min-w-0">
-                              <div className="flex items-center gap-2">
-                                <span className="font-semibold text-sm">{engine.label}</span>
-                                {engine.badge}
-                              </div>
-                              <span className="text-xs text-muted-foreground leading-tight">{engine.description}</span>
-                            </div>
-                            {(localVoicePreset === engine.id || (engine.id === "qwen" && localVoicePreset === "custom")) && (
-                              <Check className="h-3.5 w-3.5 text-primary shrink-0" />
-                            )}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* Custom Voice Clone */}
-                    <div className="space-y-2">
-                      <Label className="flex items-center gap-2">
-                        <Mic className="h-4 w-4" />
-                        Custom Voice Clone
-                      </Label>
-                      <p className="text-xs text-muted-foreground">
-                        Upload a voice sample (up to 30 seconds) to clone it. Supported: WAV, MP3, M4A (max 2MB).
-                      </p>
-                      <div
-                        className={cn(
-                          "border-2 border-dashed rounded-lg p-4 text-center cursor-pointer transition-colors",
-                          ttsUploading ? "opacity-50 pointer-events-none" : "hover:border-primary/50 hover:bg-muted/30"
-                        )}
-                        onClick={() => ttsFileRef.current?.click()}
-                        onDragOver={(e) => e.preventDefault()}
-                        onDrop={(e) => {
-                          e.preventDefault();
-                          const f = e.dataTransfer.files[0];
-                          if (f) handleTtsVoiceUpload(f);
-                        }}
-                        data-testid="dropzone-settings-voice-upload"
-                      >
-                        <input
-                          ref={ttsFileRef}
-                          type="file"
-                          accept="audio/wav,audio/mp3,audio/mpeg,audio/m4a,audio/x-m4a"
-                          className="hidden"
-                          onChange={(e) => { const f = e.target.files?.[0]; if (f) handleTtsVoiceUpload(f); }}
-                          data-testid="input-settings-voice-file"
-                        />
-                        {ttsUploading ? (
-                          <div className="flex items-center justify-center gap-2 text-sm text-muted-foreground">
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                            Uploading voice sample...
-                          </div>
-                        ) : ttsUploadStatus === "success" || (localVoicePreset === "custom" && ttsSettings?.hasReferenceAudio) ? (
-                          <div className="flex items-center justify-center gap-2 text-sm text-green-600 dark:text-green-400">
-                            <Check className="h-4 w-4" />
-                            Custom voice active — click to replace
-                          </div>
-                        ) : (
-                          <div className="flex flex-col items-center gap-1.5">
-                            <Upload className="h-5 w-5 text-muted-foreground" />
-                            <span className="text-sm text-muted-foreground">Click or drag to upload voice sample</span>
-                          </div>
-                        )}
-                      </div>
-                      {ttsUploadStatus === "error" && (
-                        <p className="text-xs text-red-500">Upload failed. Please try a shorter WAV or MP3 file.</p>
-                      )}
-                    </div>
-
-                    {/* Playback Speed */}
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between">
-                        <Label>Playback Speed</Label>
-                        <span className="text-sm font-medium text-muted-foreground" data-testid="text-settings-tts-speed">{localSpeed.toFixed(1)}×</span>
-                      </div>
-                      <Slider
-                        min={0.5}
-                        max={3}
-                        step={0.1}
-                        value={[localSpeed]}
-                        onValueChange={([v]) => setLocalSpeed(v)}
-                        onValueCommit={([v]) => setSpeedMutation.mutate(v)}
-                        className="w-full"
-                        data-testid="slider-settings-tts-speed"
-                      />
-                      <div className="flex justify-between text-xs text-muted-foreground">
-                        <span>0.5×</span>
-                        <span>1×</span>
-                        <span>2×</span>
-                        <span>3×</span>
-                      </div>
-                    </div>
-                  </>
-                )}
-              </CardContent>
-            </Card>
+            <VoiceSettingsPanel />
           </motion.div>
 
           {/* 1. Primary Option: Synapse Prepaid Credits Wallet (Zero-Setup Pay-As-You-Go) */}

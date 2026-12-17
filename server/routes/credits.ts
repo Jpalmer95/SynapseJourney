@@ -7,6 +7,7 @@ import {
   MICROS_PER_USD,
   getCreditPackById,
   getPublicModeRoutingTable,
+  getPublicMultimodalRoutingTable,
   getUserCreditSummary,
   getUserCreditTransactions,
   setUserCreditTierPreference,
@@ -14,6 +15,9 @@ import {
   createStripeCreditCheckoutSession,
   verifyStripeWebhookSignature,
   isCreditsInferenceConfigured,
+  isCreditsTtsEconomyConfigured,
+  isCreditsTtsExpressiveConfigured,
+  isCreditsRealtimeVoiceConfigured,
   isStripeCheckoutConfigured,
   getCreditsMarkupMultiplier,
   getMaxSingleCallRawUsd,
@@ -49,6 +53,9 @@ export function registerCreditsRoutes(app: Express) {
 
       res.json({
         creditsInferenceConfigured: isCreditsInferenceConfigured(),
+        ttsEconomyConfigured: isCreditsTtsEconomyConfigured(),
+        ttsExpressiveConfigured: isCreditsTtsExpressiveConfigured(),
+        realtimeVoiceConfigured: isCreditsRealtimeVoiceConfigured(),
         stripeConfigured: isStripeCheckoutConfigured(),
         markupMultiplier: getCreditsMarkupMultiplier(),
         packs: CREDIT_PACKS.map((p) => ({
@@ -56,6 +63,7 @@ export function registerCreditsRoutes(app: Express) {
           priceUsd: p.priceCents / 100,
         })),
         modeRouting: getPublicModeRoutingTable(tier),
+        multimodalRouting: getPublicMultimodalRoutingTable(),
         balance,
         transactions,
       });
@@ -308,6 +316,9 @@ export function registerCreditsRoutes(app: Express) {
             code_translate: optionalSlug,
             code_fallback: optionalSlug,
             quiz_distill: optionalSlug,
+            tts_economy: optionalSlug,
+            tts_expressive: optionalSlug,
+            voice_realtime: optionalSlug,
           })
           .default({}),
         markupMultiplier: z.number().min(1.35).max(5.0).nullable().optional(),

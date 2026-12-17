@@ -84,6 +84,7 @@ import { registerWellKnownRoutes } from "./routes/wellknown";
 import { registerAdminContentRoutes } from "./routes/admin-content";
 import { registerOAuthRoutes } from "./routes/oauth";
 import { registerCreditsRoutes } from "./routes/credits";
+import { registerVoiceRoutes } from "./routes/voice";
 import { sanitizeOAuthSubscriptionsMap } from "./oauth-subscriptions";
 
 export async function registerRoutes(
@@ -106,6 +107,7 @@ export async function registerRoutes(
   registerAdminContentRoutes(app);
   registerOAuthRoutes(app);
   registerCreditsRoutes(app);
+  registerVoiceRoutes(app);
 
   // Learning Roadmap
   app.get("/api/roadmap/:topicId", isAuthenticated, async (req: any, res: Response) => {

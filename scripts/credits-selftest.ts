@@ -11,6 +11,9 @@ import {
   resolveModeModelSpec,
   computeReservationMicros,
   computeRetailChargeMicros,
+  computeMeteredChargeMicros,
+  estimateTtsCostMicros,
+  getPublicMultimodalRoutingTable,
   verifyStripeWebhookSignature,
   checkAndRecordCreditRateLimit,
   estimatePromptTokens,
@@ -87,10 +90,24 @@ for (let i = 0; i < 30; i++) {
 }
 assert.equal(blocked, true, "rate limiter trips after 25 calls/min");
 
-// 6. Provenance helpers
+// 6. Unified multimodal audio/TTS/future credits regulator invariants
+const ttsHour = estimateTtsCostMicros({ charCount: 45_000, tier: "economy", markup: 2.2 });
+assert.ok(ttsHour.retailCostUsd > 0.05 && ttsHour.retailCostUsd < 0.25, `1hr economy TTS expected ~$0.10, got ${ttsHour.retailCostUsd}`);
+assert.ok(ttsHour.retailCostMicros >= Math.ceil(ttsHour.rawCostMicros * 2.1), "economy TTS strictly maintains 2.2x margin");
+
+// Profit floor guard: even if caller passes markup < 1.35, regulator clamps to >= 1.35x
+const floored = computeMeteredChargeMicros({ rawCostUsd: 0.10, markup: 0.5 });
+assert.equal(floored.effectiveMarkup, 1.35, "metered modality regulator enforces >= 1.35x floor");
+assert.equal(floored.retailCostMicros, 135_000, "floor applied to micro-dollar retail charge");
+
+const multimodalTable = getPublicMultimodalRoutingTable();
+assert.ok(multimodalTable.some((m) => m.mode === "tts_economy"), "multimodal table exposes tts_economy");
+assert.ok(multimodalTable.some((m) => m.mode === "voice_realtime"), "multimodal table exposes voice_realtime");
+
+// 7. Provenance helpers
 assert.equal(inferDomainVolatility("Calculus"), "evergreen");
 assert.equal(inferDomainVolatility("Quantum Mechanics Frontier"), "frontier");
 assert.equal(isTechnicalStemSubject("Geometric Phase Amplification in Fiber Optic Systems"), true);
 assert.ok(CURRENT_GENERATOR_VERSION.startsWith("v3."));
 
-console.log("credits-selftest: OK (mode-router, micro-dollar accounting, Stripe HMAC/replay guard, rate limiter, provenance verified)");
+console.log("credits-selftest: OK (mode-router, multimodal audio/TTS metering, micro-dollar accounting, Stripe HMAC/replay guard, rate limiter, provenance verified)");

@@ -22,6 +22,9 @@ import { cn } from "@/lib/utils";
 
 interface CreditStatusResponse {
   creditsInferenceConfigured: boolean;
+  ttsEconomyConfigured?: boolean;
+  ttsExpressiveConfigured?: boolean;
+  realtimeVoiceConfigured?: boolean;
   stripeConfigured: boolean;
   markupMultiplier: number;
   packs: {
@@ -43,6 +46,18 @@ interface CreditStatusResponse {
     description: string;
     unitLabel?: string;
     estTypicalCallUsd: number;
+  }[];
+  multimodalRouting?: {
+    modality: string;
+    mode: string;
+    label: string;
+    model: string;
+    provider: string;
+    configured: boolean;
+    unitLabel: string;
+    estTypicalCallUsd: number;
+    estHourlyUsd: number;
+    description: string;
   }[];
   balance: {
     balanceMicros: number;
@@ -188,7 +203,7 @@ export function CreditsWalletCard({
               </Badge>
             </CardTitle>
             <CardDescription className="text-xs">
-              Fastest way to generate courses and use Socratic/Feynman AI tutoring with zero API setup. Reading all existing courses is <strong>always free</strong>, and you can connect your own subscription, API key, or local model ($0 platform cost) in <em>Additional Configurations</em> below.
+              One unified pay-as-you-go balance for <strong>course generation, Socratic/Feynman tutoring, neural roadtrip audio (~$0.10/hr), live voice tutoring</strong>, and upcoming visual cheat sheets &amp; 3D completion trophies. Reading existing courses is <strong>always free</strong>, and you can connect your own BYOC/BYOS keys or local models ($0 platform cost) below.
             </CardDescription>
           </div>
 
@@ -349,7 +364,7 @@ export function CreditsWalletCard({
               className="flex items-center gap-1.5 text-xs font-semibold text-foreground"
             >
               <Cpu className="h-3.5 w-3.5 text-primary" />
-              <span>Preselected Mode-Based Models (OpenRouter)</span>
+              <span>Unified Mode-Based Models (Text, Audio &amp; Voice)</span>
               {showRouting ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
             </button>
             <div className="flex items-center gap-1">
@@ -375,22 +390,47 @@ export function CreditsWalletCard({
           </div>
 
           {showRouting && (
-            <div className="grid gap-2 sm:grid-cols-2">
-              {data.modeRouting.map((m) => (
-                <div key={m.mode} className="rounded-md border border-border/60 bg-muted/20 p-2.5 text-xs space-y-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium text-foreground">{m.label}</span>
-                    <Badge variant="secondary" className="text-[10px] font-mono shrink-0">
-                      ~${m.estTypicalCallUsd >= 0.01 ? m.estTypicalCallUsd.toFixed(3) : m.estTypicalCallUsd.toFixed(4)}/{m.unitLabel || "call"}
-                    </Badge>
+            <div className="space-y-3">
+              <div className="grid gap-2 sm:grid-cols-2">
+                {data.modeRouting.map((m) => (
+                  <div key={m.mode} className="rounded-md border border-border/60 bg-muted/20 p-2.5 text-xs space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-foreground">{m.label}</span>
+                      <Badge variant="secondary" className="text-[10px] font-mono shrink-0">
+                        ~${m.estTypicalCallUsd >= 0.01 ? m.estTypicalCallUsd.toFixed(3) : m.estTypicalCallUsd.toFixed(4)}/{m.unitLabel || "call"}
+                      </Badge>
+                    </div>
+                    <div className="font-mono text-[11px] text-primary flex items-center gap-1">
+                      <Sparkles className="h-3 w-3 shrink-0" />
+                      <span className="truncate">{m.model}</span>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground">{m.description}</p>
                   </div>
-                  <div className="font-mono text-[11px] text-primary flex items-center gap-1">
-                    <Sparkles className="h-3 w-3 shrink-0" />
-                    <span className="truncate">{m.model}</span>
+                ))}
+              </div>
+              {data.multimodalRouting && data.multimodalRouting.length > 0 && (
+                <div className="space-y-1.5 pt-2 border-t border-border/50">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Audio &amp; Live Voice Modalities (Same Unified Credit Balance)
+                  </p>
+                  <div className="grid gap-2 sm:grid-cols-3">
+                    {data.multimodalRouting.map((m) => (
+                      <div key={m.mode} className="rounded-md border border-emerald-500/20 bg-emerald-500/5 p-2.5 text-xs space-y-1">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="font-medium text-foreground text-[11px] leading-tight">{m.label}</span>
+                          <Badge variant="secondary" className="text-[10px] font-mono shrink-0">
+                            ~${m.estHourlyUsd.toFixed(2)}/hr
+                          </Badge>
+                        </div>
+                        <div className="font-mono text-[10px] text-emerald-600 dark:text-emerald-400 truncate">
+                          {m.provider} · {m.model}
+                        </div>
+                        <p className="text-[10px] text-muted-foreground leading-snug">{m.description}</p>
+                      </div>
+                    ))}
                   </div>
-                  <p className="text-[11px] text-muted-foreground">{m.description}</p>
                 </div>
-              ))}
+              )}
             </div>
           )}
         </div>

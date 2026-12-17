@@ -17,8 +17,8 @@ declare module "http" {
 
 // Default JSON limit (100kb) for most routes
 app.use((req, res, next) => {
-  if (req.path === "/api/tts/voice-upload") {
-    // Allow up to 8MB for base64 voice reference audio uploads (~5MB binary = ~6.7MB base64)
+  if (req.path === "/api/tts/voice-upload" || req.path === "/api/voice/stt") {
+    // Allow up to 8MB for base64 voice reference audio uploads & STT audio clips
     express.json({ limit: "8mb" })(req, res, next);
   } else {
     express.json({

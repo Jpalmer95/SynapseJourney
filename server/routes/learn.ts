@@ -37,6 +37,7 @@ const topicPrefsSchema = z.object({
   paceMode: z.enum(["fast_track", "balanced", "rigorous"]).optional(),
   interestFocus: z.string().max(240).nullable().optional(),
   technicalLevel: z.enum(["beginner", "intermediate", "advanced", "expert"]).nullable().optional(),
+  audioPreloadMode: z.enum(["off", "lookahead_2", "full_course"]).optional(),
 });
 
 const goalSchema = z.object({
@@ -152,6 +153,7 @@ export function registerLearnRoutes(app: Express) {
         paceMode: topicPrefs?.paceMode || "balanced",
         interestFocus: topicPrefs?.interestFocus || "",
         technicalLevel: topicPrefs?.technicalLevel ?? null,
+        audioPreloadMode: topicPrefs?.audioPreloadMode || "off",
         isTopicOverride: !!topicPrefs,
       });
     } catch (error) {

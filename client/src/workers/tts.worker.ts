@@ -16,8 +16,8 @@ try {
 type GenerateOptions = NonNullable<Parameters<KokoroTTS["generate"]>[1]>;
 type KokoroVoice = NonNullable<GenerateOptions["voice"]>;
 
-export type KokoroEngine = "webgpu-fp32" | "wasm-q8";
-export type EnginePreference = "auto" | "webgpu-fp32" | "wasm-q8";
+export type KokoroEngine = "webgpu-fp32" | "wasm-q8" | "wasm-q4f16";
+export type EnginePreference = "auto" | "webgpu-fp32" | "wasm-q8" | "wasm-q4f16";
 
 // ── Typed message payloads ───────────────────────────────────────────────────
 type ReadyPayload    = { id: number; type: "ready";    engine: KokoroEngine; loadMs: number; fromCache: boolean };
@@ -235,8 +235,10 @@ function makeProgressCallback() {
   };
 }
 
-// Allow up to 3 minutes for first-time download + shader compilation.
-const LOAD_TIMEOUT_MS = 180_000;
+// Fail fast on mobile (45s) vs desktop (120s) so listeners never stare at 3 minutes of silence.
+const IS_MOBILE_WORKER =
+  typeof navigator !== "undefined" && /iphone|ipad|ipod|android|mobile/i.test(navigator.userAgent || "");
+const LOAD_TIMEOUT_MS = IS_MOBILE_WORKER ? 45_000 : 120_000;
 
 let loadingWithTimeout: Promise<{ engine: KokoroEngine; loadMs: number; fromCache: boolean }> | null = null;
 
@@ -328,22 +330,33 @@ async function disposeModel() {
   }
 }
 
-async function loadWasmFallback(): Promise<KokoroTTS> {
-  console.log("[TTS Worker] Loading WASM q8…");
-  const model = await KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", {
-    dtype: "q8",
-    device: "wasm",
-    progress_callback: makeProgressCallback(),
-  });
-  engineId = "wasm-q8";
-  kokoroTTS = model;
-  isReady = true;
-  console.log("[TTS Worker] ✓ WASM q8 loaded");
-  return model;
+async function loadWasmFallback(quant: "q8" | "q4f16" = "q8"): Promise<KokoroTTS> {
+  const targetEngine: KokoroEngine = quant === "q4f16" ? "wasm-q4f16" : "wasm-q8";
+  console.log(`[TTS Worker] Loading WASM ${quant}…`);
+  broadcast({ id: -1, type: "progress", percent: 2, phase: "download" });
+  try {
+    const model = await KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", {
+      dtype: quant,
+      device: "wasm",
+      progress_callback: makeProgressCallback(),
+    });
+    engineId = targetEngine;
+    kokoroTTS = model;
+    isReady = true;
+    console.log(`[TTS Worker] ✓ WASM ${quant} loaded`);
+    return model;
+  } catch (err) {
+    if (quant === "q4f16") {
+      console.warn("[TTS Worker] q4f16 load failed, retrying with q8:", err instanceof Error ? err.message : err);
+      return loadWasmFallback("q8");
+    }
+    throw err;
+  }
 }
 
 async function loadEngine(device: KokoroEngine): Promise<KokoroTTS> {
-  if (device === "wasm-q8") return loadWasmFallback();
+  if (device === "wasm-q4f16") return loadWasmFallback("q4f16");
+  if (device === "wasm-q8") return loadWasmFallback("q8");
 
   console.log("[TTS Worker] Loading WebGPU fp32…");
   const model = await KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", {
@@ -436,9 +449,13 @@ async function loadModel(): Promise<{ engine: KokoroEngine; loadMs: number; from
 
     if (!kokoroTTS) {
       if (!memoryAvailable) {
-        throw new Error("Insufficient memory for WASM TTS. Please use Browser TTS or Qwen Cloud instead.");
+        throw new Error("Insufficient memory for WASM TTS. Please use Synapse Cloud Voice or Browser Voice instead.");
       }
-      await loadWasmFallback();
+      // Mobile devices use compact q4f16 (~45 MB) by default to stay inside WebKit/mobile RAM limits
+      const wasmQuant = enginePreference === "wasm-q4f16" || (IS_MOBILE_WORKER && enginePreference !== "wasm-q8")
+        ? "q4f16"
+        : "q8";
+      await loadWasmFallback(wasmQuant);
     }
 
     loadMs = Math.round(performance.now() - t0);
@@ -583,6 +600,12 @@ async function handleMessage(
   voice?: string,
   preference?: EnginePreference,
 ) {
+  if (type === "dispose") {
+    await enqueue(() => disposeModel());
+    respond.postMessage({ id, type: "ready", engine: engineId, loadMs: 0, fromCache: true });
+    return;
+  }
+
   if (type === "init") {
     if (preference) enginePreference = preference;
     try {

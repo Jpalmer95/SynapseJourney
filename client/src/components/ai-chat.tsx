@@ -21,6 +21,9 @@ import {
   RotateCcw,
   Lightbulb,
   Compass,
+  Volume2,
+  PhoneCall,
+  Mic,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -32,6 +35,9 @@ import { useLocation } from "wouter";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { LessonMarkdown } from "@/components/lesson-markdown";
+import { VoiceTutorPanel } from "@/components/voice-tutor-panel";
+import { useTTS } from "@/hooks/use-tts";
+import type { TutorVoiceModeKey } from "@/lib/tts-constants";
 import type { Topic } from "@shared/schema";
 
 export type TutorMode = "direct" | "socratic" | "feynman";
@@ -492,9 +498,20 @@ export function AiChat({
 }: AiChatProps) {
   const [, setLocation] = useLocation();
   const { toast } = useToast();
+  const { speakTutorReply, tutorVoiceProfiles } = useTTS();
+  const [voiceCallOpen, setVoiceCallOpen] = useState(false);
+  const [autoSpeakOn, setAutoSpeakOn] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (tutorVoiceProfiles?.autoSpeakReplies) {
+      setAutoSpeakOn(true);
+    }
+  }, [tutorVoiceProfiles?.autoSpeakReplies]);
+
   const activeSubject = topic?.title || subjectHint || "";
   const depthMode = normalizeDepth(rawDepthMode);
   const [tutorMode, setTutorMode] = useState<TutorMode>(initialTutorMode);
+  const activeVoiceMode: TutorVoiceModeKey = mentorMode ? "mentor" : tutorMode;
   const [feynmanGraded, setFeynmanGraded] = useState(false);
   const [showSuggestionsDrawer, setShowSuggestionsDrawer] = useState(true);
 
@@ -701,6 +718,9 @@ export function AiChat({
             }
           }
         }
+      }
+      if (assistantContent.trim() && (autoSpeakOn || voiceCallOpen)) {
+        void speakTutorReply(assistantContent, activeVoiceMode);
       }
     } catch (error) {
       console.error("Chat error:", error);
@@ -955,6 +975,32 @@ export function AiChat({
             )}
 
             <Button
+              variant={voiceCallOpen ? "default" : "outline"}
+              size="sm"
+              onClick={() => setVoiceCallOpen((v) => !v)}
+              className={cn(
+                "h-7 px-2.5 text-xs gap-1 whitespace-nowrap",
+                !voiceCallOpen && "border-primary/40 text-primary hover:bg-primary/10",
+              )}
+              title="Talk hands-free or open a full-duplex WebRTC voice call with this tutor"
+              data-testid="button-toggle-voice-tutor"
+            >
+              <PhoneCall className="h-3.5 w-3.5" />
+              <span>{voiceCallOpen ? "Voice On" : "Voice Call"}</span>
+            </Button>
+
+            <Button
+              variant={autoSpeakOn ? "secondary" : "ghost"}
+              size="icon"
+              onClick={() => setAutoSpeakOn((v) => !v)}
+              className={cn("h-7 w-7", autoSpeakOn && "text-primary")}
+              title={autoSpeakOn ? "Auto-speak tutor replies: ON" : "Auto-speak tutor replies: OFF"}
+              data-testid="button-toggle-auto-speak-tutor"
+            >
+              <Volume2 className="h-3.5 w-3.5" />
+            </Button>
+
+            <Button
               variant="outline"
               size="sm"
               onClick={handleDistillToMap}
@@ -995,6 +1041,33 @@ export function AiChat({
           AI Key / Setup
         </button>
       </div>
+
+      {/* Live Voice & Full-Duplex WebRTC Tutor Panel */}
+      {voiceCallOpen && (
+        <VoiceTutorPanel
+          tutorMode={activeVoiceMode}
+          topicId={topic?.id}
+          topicTitle={topic?.title}
+          unitTitle={unitTitle}
+          roleFocus={mentorRoleFocus}
+          isTutorThinking={isLoading}
+          onUserTranscript={(transcript) => {
+            void handleSend(transcript);
+          }}
+          onRemoteTranscript={(role, text) => {
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                role,
+                content: text,
+                timestamp: new Date(),
+              },
+            ]);
+          }}
+          onClose={() => setVoiceCallOpen(false)}
+        />
+      )}
 
       {/* Provider Setup Overlay */}
       {showProviderSetup && (
@@ -1102,10 +1175,23 @@ export function AiChat({
                 )}
               >
                 {message.role === "assistant" ? (
-                  <LessonMarkdown
-                    text={message.content}
-                    className="space-y-2 text-sm break-words [overflow-wrap:anywhere]"
-                  />
+                  <div className="space-y-1.5">
+                    <LessonMarkdown
+                      text={message.content}
+                      className="space-y-2 text-sm break-words [overflow-wrap:anywhere]"
+                    />
+                    <div className="flex justify-end pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => void speakTutorReply(message.content, activeVoiceMode)}
+                        className="inline-flex items-center gap-1 text-[10px] text-muted-foreground hover:text-primary transition-colors"
+                        title={`Listen in ${activeVoiceMode} tutor voice`}
+                      >
+                        <Volume2 className="h-3 w-3" />
+                        <span>Listen</span>
+                      </button>
+                    </div>
+                  </div>
                 ) : (
                   <p className="text-sm whitespace-pre-wrap break-words">{message.content}</p>
                 )}
@@ -1230,6 +1316,17 @@ export function AiChat({
             rows={1}
             data-testid="input-chat-message"
           />
+          <Button
+            type="button"
+            variant={voiceCallOpen ? "secondary" : "outline"}
+            size="icon"
+            className="h-11 w-11 shrink-0"
+            onClick={() => setVoiceCallOpen((v) => !v)}
+            title="Voice input / Hands-free voice call"
+            data-testid="button-composer-mic"
+          >
+            <Mic className="h-4 w-4" />
+          </Button>
           <Button
             size="icon"
             className="h-11 w-11 shrink-0"

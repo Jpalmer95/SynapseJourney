@@ -265,7 +265,8 @@ public on creation, so per-user JIT courses leaked into the shared catalogue.
 ---
 
 ## Metadata
-- **Updated:** 2026-11-06
+- **Updated:** 2026-12-17
 - **Owner:** Jonathan Korstad + Hermes Agent
-- **Branch:** `feat/nextgen-3mode-knowledge-ledger` → `main`
-- **Status:** Phases 1–8 complete. Next-Gen 3-Mode Learning Architecture (JIT Laser Focus, Linear Intro→Advanced Spine with Breadth/Depth branching, Agentic Open-Ended Learning) and the Unified Knowledge Ledger (`user_knowledge_ledger` + MCP `synapse.log_learning` / `synapse.get_prior_knowledge`) shipped in Phase 8.
+- **Branch:** `main`
+- **Status:** Phases 1–8 + Audio & Full-Duplex Voice Overhaul (5-tier TTS stack, iOS Safari/CarPlay/Driving Mode, DeepInfra Kokoro Credits, Disk Binary Audio Store + IndexedDB Course Preloader, Custom Tutor Voices & WebRTC Bridge) complete.
+- **Long-Term Vision Roadmap:** See `docs/ROADMAP-EMBODIED-LEARNING-AND-OER-AUDIO.md` (Dual-GPU Local Embodied 3D Tutor + Physics Sandboxes, OER/Textbook/arXiv Audio Reader, and Multimodal Credits for Visual Cheat Sheets & 3D Trophies).

@@ -417,16 +417,31 @@ app.post("/api/ai/translate-code", isAuthenticated, async (req: any, res: Respon
 app.get("/api/tts/settings", isAuthenticated, async (req: any, res: Response) => {
   try {
     const settings = await storage.getTtsSettings(req.user.claims.sub);
-    // Never send raw base64 reference audio to the client — it's only needed server-side for TTS generation.
-    // Return hasReferenceAudio so the UI knows whether a clone voice is configured.
+    const {
+      isCreditsTtsEconomyConfigured,
+      isCreditsTtsExpressiveConfigured,
+      isCreditsRealtimeVoiceConfigured,
+    } = await import("../credits-router");
+    // Never send raw base64 reference audio or raw BYOC API keys to the client.
     res.json({
       voicePreset: settings.voicePreset,
+      cloudVoice: settings.cloudVoice,
+      qwenModelSize: settings.qwenModelSize,
+      byocProvider: settings.byocProvider,
+      byocUrl: settings.byocUrl,
+      hasByocApiKey: !!settings.byocApiKey,
+      byocModel: settings.byocModel,
+      byocVoice: settings.byocVoice,
+      tutorVoiceProfiles: settings.tutorVoiceProfiles,
       playbackSpeed: settings.playbackSpeed,
       hasReferenceAudio: !!settings.referenceAudio,
       qwenMode: settings.qwenMode,
       qwenStyleInstruction: settings.qwenStyleInstruction,
       qwenVoiceDescription: settings.qwenVoiceDescription,
       refText: settings.refText,
+      synapseCloudConfigured: isCreditsTtsEconomyConfigured(),
+      synapseExpressiveConfigured: isCreditsTtsExpressiveConfigured(),
+      realtimeVoiceConfigured: isCreditsRealtimeVoiceConfigured(),
     });
   } catch (err) {
     console.error("TTS settings fetch error:", err);
@@ -451,31 +466,73 @@ app.get("/api/tts/reference-audio", isAuthenticated, async (req: any, res: Respo
 
 app.put("/api/tts/settings", isAuthenticated, async (req: any, res: Response) => {
   try {
-    const VALID_PRESETS = ["kokoro", "browser", "qwen", "custom"] as const;
+    const VALID_PRESETS = ["kokoro", "browser", "synapse_cloud", "synapse_expressive", "byoc_tts", "qwen", "custom"] as const;
     const VALID_QWEN_MODES = ["custom_voice", "voice_design", "voice_clone"] as const;
+    const VALID_BYOC_PROVIDERS = ["openai_compat", "deepinfra", "deepgram", "inworld", "cartesia", "openai", "elevenlabs", "local_server"] as const;
     const schema = z.object({
       voicePreset: z.enum(VALID_PRESETS).optional(),
+      cloudVoice: z.string().min(1).max(80).optional(),
+      qwenModelSize: z.enum(["0.6B", "1.7B"]).optional(),
+      byocProvider: z.enum(VALID_BYOC_PROVIDERS).nullable().optional(),
+      byocUrl: z.string().max(400).nullable().optional(),
+      byocApiKey: z.string().max(400).nullable().optional(),
+      byocModel: z.string().max(160).nullable().optional(),
+      byocVoice: z.string().max(160).nullable().optional(),
+      tutorVoiceProfiles: z.record(z.unknown()).optional(),
       playbackSpeed: z.number().min(0.5).max(3).optional(),
       qwenMode: z.enum(VALID_QWEN_MODES).optional(),
       qwenStyleInstruction: z.string().max(500).nullable().optional(),
       qwenVoiceDescription: z.string().max(500).nullable().optional(),
       refText: z.string().max(1000).nullable().optional(),
-    }).refine(d => d.voicePreset || d.playbackSpeed !== undefined || d.qwenMode || d.qwenStyleInstruction !== undefined || d.qwenVoiceDescription !== undefined || d.refText !== undefined, { message: "At least one setting must be provided" });
+    }).refine(
+      (d) =>
+        d.voicePreset !== undefined ||
+        d.cloudVoice !== undefined ||
+        d.qwenModelSize !== undefined ||
+        d.byocProvider !== undefined ||
+        d.byocUrl !== undefined ||
+        d.byocApiKey !== undefined ||
+        d.byocModel !== undefined ||
+        d.byocVoice !== undefined ||
+        d.tutorVoiceProfiles !== undefined ||
+        d.playbackSpeed !== undefined ||
+        d.qwenMode !== undefined ||
+        d.qwenStyleInstruction !== undefined ||
+        d.qwenVoiceDescription !== undefined ||
+        d.refText !== undefined,
+      { message: "At least one setting must be provided" },
+    );
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: "Invalid settings", details: parsed.error.issues });
-    const { voicePreset, playbackSpeed, qwenMode, qwenStyleInstruction, qwenVoiceDescription, refText } = parsed.data;
-    // Fetch current settings to fill in any unspecified fields (partial update)
+    const d = parsed.data;
     const current = await storage.getTtsSettings(req.user.claims.sub);
+
+    // Keep existing BYOC API key unless explicitly changed (non-empty string) or cleared (null)
+    const nextByocKey =
+      d.byocApiKey === undefined
+        ? current.byocApiKey
+        : d.byocApiKey === null
+          ? null
+          : d.byocApiKey.trim() || current.byocApiKey;
+
     await storage.saveTtsSettings(
       req.user.claims.sub,
-      voicePreset || current.voicePreset,
+      d.voicePreset || current.voicePreset,
       undefined,
-      playbackSpeed ?? current.playbackSpeed,
+      d.playbackSpeed ?? current.playbackSpeed,
       {
-        qwenMode: qwenMode || current.qwenMode,
-        qwenStyleInstruction: qwenStyleInstruction !== undefined ? qwenStyleInstruction : current.qwenStyleInstruction,
-        qwenVoiceDescription: qwenVoiceDescription !== undefined ? qwenVoiceDescription : current.qwenVoiceDescription,
-        refText: refText !== undefined ? refText : current.refText,
+        qwenMode: d.qwenMode || current.qwenMode,
+        qwenStyleInstruction: d.qwenStyleInstruction !== undefined ? d.qwenStyleInstruction : current.qwenStyleInstruction,
+        qwenVoiceDescription: d.qwenVoiceDescription !== undefined ? d.qwenVoiceDescription : current.qwenVoiceDescription,
+        refText: d.refText !== undefined ? d.refText : current.refText,
+        cloudVoice: d.cloudVoice !== undefined ? d.cloudVoice : current.cloudVoice,
+        qwenModelSize: d.qwenModelSize !== undefined ? d.qwenModelSize : current.qwenModelSize,
+        byocProvider: d.byocProvider !== undefined ? d.byocProvider : current.byocProvider,
+        byocUrl: d.byocUrl !== undefined ? (d.byocUrl?.trim() || null) : current.byocUrl,
+        byocApiKey: nextByocKey,
+        byocModel: d.byocModel !== undefined ? (d.byocModel?.trim() || null) : current.byocModel,
+        byocVoice: d.byocVoice !== undefined ? (d.byocVoice?.trim() || null) : current.byocVoice,
+        tutorVoiceProfiles: d.tutorVoiceProfiles !== undefined ? d.tutorVoiceProfiles : current.tutorVoiceProfiles,
       },
     );
     res.json({ ok: true });
@@ -524,7 +581,7 @@ app.post("/api/tts/voice-upload", isAuthenticated, async (req: any, res: Respons
 app.post("/api/tts/generate", isAuthenticated, async (req: any, res: Response) => {
   try {
     // Accept either a unitId (lesson-based) or free-form text + voiceConfig
-    const VALID_PRESETS = ["kokoro", "browser", "qwen", "custom"] as const;
+    const VALID_PRESETS = ["kokoro", "browser", "synapse_cloud", "synapse_expressive", "byoc_tts", "qwen", "custom"] as const;
     const schema = z.object({
       unitId: z.number().int().positive().optional(),
       text: z.string().min(1).max(5000).optional(),
@@ -619,14 +676,54 @@ app.post("/api/tts/generate", isAuthenticated, async (req: any, res: Response) =
       refText: voiceConfig?.refText || ttsSettings.refText || undefined,
       hfToken,
       language: "English",
-      modelSize: "1.7B",
+      modelSize: ttsSettings.qwenModelSize === "1.7B" ? "1.7B" : "0.6B",
     });
+
+    // Route new cloud/BYOC engines cleanly through unified disk-cached provider pipeline
+    if (voicePreset === "synapse_cloud" || voicePreset === "synapse_expressive" || voicePreset === "byoc_tts") {
+      const { synthesizeUnifiedTts } = await import("../tts-providers");
+      const { buildLessonText } = await import("../tts-service");
+      const synthText = freeText || (contentForTTS ? buildLessonText(contentForTTS, isNextGenUnit) : "");
+      try {
+        const out = await synthesizeUnifiedTts({
+          userId,
+          engine: voicePreset,
+          text: synthText,
+          unitId: unitIdForCache,
+          cloudVoice: voiceConfig?.speaker || ttsSettings.cloudVoice || "af_bella",
+          styleInstruction: voiceConfig?.qwenStyleInstruction || ttsSettings.qwenStyleInstruction || undefined,
+          hfToken,
+          byoc: ttsSettings.byocProvider
+            ? {
+                provider: ttsSettings.byocProvider,
+                url: ttsSettings.byocUrl,
+                apiKey: ttsSettings.byocApiKey,
+                model: ttsSettings.byocModel,
+                voice: voiceConfig?.speaker || ttsSettings.byocVoice,
+              }
+            : undefined,
+          forceRegenerate,
+        });
+        return res.json({
+          audioData: out.buffer.toString("base64"),
+          audioFormat: out.format,
+          fromCache: out.fromCache,
+          fallback: false,
+          playbackSpeed,
+          chargedMicros: out.chargedMicros,
+        });
+      } catch (cloudErr: any) {
+        const msg = cloudErr instanceof Error ? cloudErr.message : String(cloudErr);
+        const status = msg.includes("INSUFFICIENT_CREDITS") ? 402 : msg.includes("NOT_CONFIGURED") ? 503 : 502;
+        return res.status(status).json({ error: "TTS_FAILED", message: msg, fallbackToBrowser: true });
+      }
+    }
 
     const refHash = referenceAudio ? hashBase64(referenceAudio) : undefined;
     const configHash = hashVoiceConfig(voicePreset, refHash, buildQwenOptions());
 
-    // Intro-only fast path: generate just the opening section for immediate play,
-    // then kick off background full-audio caching so subsequent listens are instant.
+    // Intro-only fast path (fixed: no longer spawns a redundant concurrent full-unit Gradio job
+    // while the client concurrently requests restText — cuts HF ZeroGPU queue contention in half).
     if (parsed.data.firstParagraphOnly && unitIdForCache && contentForTTS) {
       const introText = buildIntroText(contentForTTS, isNextGenUnit);
       if (!introText || introText.length < 10) {
@@ -636,18 +733,6 @@ app.post("/api/tts/generate", isAuthenticated, async (req: any, res: Response) =
       if (!introResult) {
         return failNoAudio();
       }
-      // Non-blocking: cache the full audio in the background so the next listen is instant
-      generateTTSAudio({
-        unitId: unitIdForCache,
-        content: contentForTTS,
-        isNextGen: isNextGenUnit,
-        voicePreset,
-        referenceAudio,
-        hfToken,
-        qwenOptions: buildQwenOptions(),
-      }).catch((err: unknown) => {
-        console.warn("[TTS] Background full-audio caching failed:", err instanceof Error ? err.message : String(err));
-      });
       const restText = buildRestText(contentForTTS, isNextGenUnit);
       return res.json({
         audioData: introResult.buffer.toString("base64"),
@@ -705,13 +790,56 @@ app.post("/api/tts/generate", isAuthenticated, async (req: any, res: Response) =
   }
 });
 
-app.get("/api/tts/presets", (_req, res) => {
-  // Returns engine definitions for the 3-engine model
+app.get("/api/tts/presets", async (_req, res) => {
+  const {
+    isCreditsTtsEconomyConfigured,
+    isCreditsTtsExpressiveConfigured,
+    isCreditsRealtimeVoiceConfigured,
+  } = await import("../credits-router");
   res.json([
-    { id: "kokoro", name: "Kokoro", description: "Local WebGPU/WASM model — offline, no token needed", tier: "local" },
-    { id: "browser", name: "Browser TTS", description: "Device speech engine — quality depends on your OS", tier: "server" },
-    { id: "qwen", name: "Qwen Cloud", description: "Hugging Face ZeroGPU — 3 modes: preset speakers, voice design, voice clone. Free; an optional HF token improves reliability", tier: "cloud" },
-    { id: "custom", name: "Custom Voice", description: "Clone your own voice with a reference audio sample (Qwen3-TTS voice_clone mode)", tier: "cloud" },
+    {
+      id: "synapse_cloud",
+      name: "Synapse Cloud Voice (Credits)",
+      description: "Ultra-cheap DeepInfra Kokoro-82M MP3 streaming (~$0.10/hr · best for iPhone lock-screen, CarPlay & Tesla)",
+      tier: "credits",
+      configured: isCreditsTtsEconomyConfigured(),
+    },
+    {
+      id: "synapse_expressive",
+      name: "Synapse Expressive Voice (Pro Credits)",
+      description: "Emotion & tutor style-directed cloud voice (~$1.50/hr · ideal for Socratic & Feynman tutoring)",
+      tier: "credits",
+      configured: isCreditsTtsExpressiveConfigured(),
+    },
+    {
+      id: "browser",
+      name: "Browser Voice (Free)",
+      description: "Instant built-in OS speech — zero download, free forever (screen-on on iOS)",
+      tier: "server",
+      configured: true,
+    },
+    {
+      id: "kokoro",
+      name: "Kokoro On-Device (Free Offline)",
+      description: "Local WebWorker neural model (q4f16/q8) — private & free; best on desktops & high-RAM laptops",
+      tier: "local",
+      configured: true,
+    },
+    {
+      id: "qwen",
+      name: "HF Qwen3-TTS (Free / HF Token)",
+      description: "Hugging Face ZeroGPU — custom speakers, voice design & voice cloning (0.6B fast / 1.7B studio)",
+      tier: "cloud",
+      configured: true,
+    },
+    {
+      id: "byoc_tts",
+      name: "BYOC / Local GPU Voice",
+      description: "Bring your own key (DeepInfra, Inworld, Deepgram, Cartesia, OpenAI, ElevenLabs) or self-hosted GPU TTS server",
+      tier: "byoc",
+      configured: true,
+      realtimeVoiceConfigured: isCreditsRealtimeVoiceConfigured(),
+    },
   ]);
 });
 

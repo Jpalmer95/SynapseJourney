@@ -116,7 +116,7 @@ async function saveCachedAudio(unitId: number, voiceConfigHash: string, audioDat
     .onConflictDoNothing();
 }
 
-function buildLessonText(content: any, isNextGen: boolean): string {
+export function buildLessonText(content: any, isNextGen: boolean): string {
   if (!content) return "";
   const parts: string[] = [];
   if (isNextGen) {
@@ -490,7 +490,7 @@ async function callQwen3TTS(text: string, opts: QwenTTSOptions): Promise<Buffer 
       }
 
       // Step 2: Call generate_voice_clone with Gradio 5 FileData object
-      const modelSize = opts.modelSize || "1.7B";
+      const modelSize = opts.modelSize || "0.6B";
       const refTextClean = opts.refText?.trim() || "";
       const useXVectorOnly = !refTextClean;
       audioUrl = await gradioPredict(
@@ -511,7 +511,7 @@ async function callQwen3TTS(text: string, opts: QwenTTSOptions): Promise<Buffer 
       // Custom Voice mode (default) — preset speakers
       const speaker = opts.speaker || "Ryan";
       const styleInstruction = opts.styleInstruction || null;
-      const modelSize = opts.modelSize || "1.7B";
+      const modelSize = opts.modelSize || "0.6B";
       audioUrl = await gradioPredict(
         "generate_custom_voice",
         [text, language, speaker, styleInstruction, modelSize],

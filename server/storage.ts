@@ -373,6 +373,14 @@ export interface IStorage {
   // TTS Settings
   getTtsSettings(userId: string): Promise<{
     voicePreset: string;
+    cloudVoice: string;
+    qwenModelSize: string;
+    byocProvider: string | null;
+    byocUrl: string | null;
+    byocApiKey: string | null;
+    byocModel: string | null;
+    byocVoice: string | null;
+    tutorVoiceProfiles: Record<string, unknown>;
     referenceAudio: string | null;
     playbackSpeed: number;
     qwenMode: string;
@@ -385,6 +393,14 @@ export interface IStorage {
     qwenStyleInstruction?: string | null;
     qwenVoiceDescription?: string | null;
     refText?: string | null;
+    cloudVoice?: string;
+    qwenModelSize?: string;
+    byocProvider?: string | null;
+    byocUrl?: string | null;
+    byocApiKey?: string | null;
+    byocModel?: string | null;
+    byocVoice?: string | null;
+    tutorVoiceProfiles?: Record<string, unknown>;
   }): Promise<void>;
   getTtsAudioCache(unitId: number, voiceConfigHash: string): Promise<{ audioData: string; audioFormat: string } | null>;
   saveTtsAudioCache(unitId: number, voiceConfigHash: string, audioData: string, audioFormat: string): Promise<void>;
@@ -2782,6 +2798,14 @@ export class DatabaseStorage implements IStorage {
 
   async getTtsSettings(userId: string): Promise<{
     voicePreset: string;
+    cloudVoice: string;
+    qwenModelSize: string;
+    byocProvider: string | null;
+    byocUrl: string | null;
+    byocApiKey: string | null;
+    byocModel: string | null;
+    byocVoice: string | null;
+    tutorVoiceProfiles: Record<string, unknown>;
     referenceAudio: string | null;
     playbackSpeed: number;
     qwenMode: string;
@@ -2790,8 +2814,20 @@ export class DatabaseStorage implements IStorage {
     refText: string | null;
   }> {
     const profile = await this.getUserProfile(userId);
+    const rawTutorProfiles = (profile as any)?.tutorVoiceProfiles;
     return {
       voicePreset: profile?.ttsVoicePreset || "browser",
+      cloudVoice: (profile as any)?.ttsCloudVoice || "af_bella",
+      qwenModelSize: (profile as any)?.ttsQwenModelSize || "0.6B",
+      byocProvider: (profile as any)?.ttsByocProvider || null,
+      byocUrl: (profile as any)?.ttsByocUrl || null,
+      byocApiKey: (profile as any)?.ttsByocApiKey || null,
+      byocModel: (profile as any)?.ttsByocModel || null,
+      byocVoice: (profile as any)?.ttsByocVoice || null,
+      tutorVoiceProfiles:
+        rawTutorProfiles && typeof rawTutorProfiles === "object" && !Array.isArray(rawTutorProfiles)
+          ? (rawTutorProfiles as Record<string, unknown>)
+          : {},
       referenceAudio: profile?.ttsReferenceAudio || null,
       playbackSpeed: parseFloat(profile?.ttsPlaybackSpeed || "1.0") || 1.0,
       qwenMode: profile?.ttsQwenMode || "custom_voice",
@@ -2806,6 +2842,14 @@ export class DatabaseStorage implements IStorage {
     qwenStyleInstruction?: string | null;
     qwenVoiceDescription?: string | null;
     refText?: string | null;
+    cloudVoice?: string;
+    qwenModelSize?: string;
+    byocProvider?: string | null;
+    byocUrl?: string | null;
+    byocApiKey?: string | null;
+    byocModel?: string | null;
+    byocVoice?: string | null;
+    tutorVoiceProfiles?: Record<string, unknown>;
   }): Promise<void> {
     const updates: Partial<InsertUserProfile> = {
       ttsVoicePreset: voicePreset,
@@ -2816,6 +2860,14 @@ export class DatabaseStorage implements IStorage {
     if (qwenOptions?.qwenStyleInstruction !== undefined) updates.ttsQwenStyleInstruction = qwenOptions.qwenStyleInstruction;
     if (qwenOptions?.qwenVoiceDescription !== undefined) updates.ttsQwenVoiceDescription = qwenOptions.qwenVoiceDescription;
     if (qwenOptions?.refText !== undefined) updates.ttsRefText = qwenOptions.refText;
+    if (qwenOptions?.cloudVoice !== undefined) updates.ttsCloudVoice = qwenOptions.cloudVoice;
+    if (qwenOptions?.qwenModelSize !== undefined) updates.ttsQwenModelSize = qwenOptions.qwenModelSize;
+    if (qwenOptions?.byocProvider !== undefined) updates.ttsByocProvider = qwenOptions.byocProvider;
+    if (qwenOptions?.byocUrl !== undefined) updates.ttsByocUrl = qwenOptions.byocUrl;
+    if (qwenOptions?.byocApiKey !== undefined) updates.ttsByocApiKey = qwenOptions.byocApiKey;
+    if (qwenOptions?.byocModel !== undefined) updates.ttsByocModel = qwenOptions.byocModel;
+    if (qwenOptions?.byocVoice !== undefined) updates.ttsByocVoice = qwenOptions.byocVoice;
+    if (qwenOptions?.tutorVoiceProfiles !== undefined) updates.tutorVoiceProfiles = qwenOptions.tutorVoiceProfiles;
     // createOrUpdateUserProfile appends updatedAt internally
     await this.createOrUpdateUserProfile(userId, updates);
   }
@@ -3329,6 +3381,7 @@ export class DatabaseStorage implements IStorage {
     if (this.topicTechLevelColEnsured) return;
     try {
       await db.execute(sql`ALTER TABLE topic_learning_prefs ADD COLUMN IF NOT EXISTS technical_level TEXT`);
+      await db.execute(sql`ALTER TABLE topic_learning_prefs ADD COLUMN IF NOT EXISTS audio_preload_mode TEXT DEFAULT 'off'`);
       this.topicTechLevelColEnsured = true;
     } catch {
       // non-fatal if column already exists or restricted
@@ -3358,6 +3411,7 @@ export class DatabaseStorage implements IStorage {
           paceMode: prefs.paceMode ?? existing.paceMode ?? "balanced",
           interestFocus: prefs.interestFocus !== undefined ? prefs.interestFocus : existing.interestFocus,
           technicalLevel: prefs.technicalLevel !== undefined ? prefs.technicalLevel : existing.technicalLevel,
+          audioPreloadMode: prefs.audioPreloadMode !== undefined ? prefs.audioPreloadMode : existing.audioPreloadMode,
           updatedAt: new Date(),
         })
         .where(eq(topicLearningPrefs.id, existing.id))
@@ -3373,6 +3427,7 @@ export class DatabaseStorage implements IStorage {
       paceMode: prefs.paceMode || "balanced",
       interestFocus: prefs.interestFocus ?? null,
       technicalLevel: prefs.technicalLevel ?? null,
+      audioPreloadMode: prefs.audioPreloadMode ?? "off",
     }).returning();
     return created;
   }

@@ -240,7 +240,15 @@ export const userProfiles = pgTable("user_profiles", {
   oauthSubscriptions: jsonb("oauth_subscriptions").default('{}'), // BYOS OAuth subscription tokens (AES-256-GCM encrypted per provider)
   preferredAiProvider: text("preferred_ai_provider").default("openai"), // "openai", "huggingface", "ollama", "lmstudio", "custom_openai", "openrouter", "xai_oauth", "nous_oauth", "openai_codex", "minimax_oauth"
   preferredModel: text("preferred_model"), // Specific model name for the provider
-  ttsVoicePreset: text("tts_voice_preset").default("browser"), // TTS engine: "browser", "kokoro", "qwen", or "custom"
+  ttsVoicePreset: text("tts_voice_preset").default("browser"), // TTS engine: "browser", "kokoro", "synapse_cloud", "synapse_expressive", "byoc_tts", "qwen", or "custom"
+  ttsCloudVoice: text("tts_cloud_voice").default("af_bella"), // Voice ID for Synapse Cloud / Kokoro cloud narration
+  ttsQwenModelSize: text("tts_qwen_model_size").default("0.6B"), // "0.6B" (fast) | "1.7B" (studio)
+  ttsByocProvider: text("tts_byoc_provider"), // openai_compat | deepinfra | deepgram | inworld | cartesia | openai | elevenlabs | local_server
+  ttsByocUrl: text("tts_byoc_url"), // Custom OpenAI-compatible /v1/audio/speech or local GPU TTS URL
+  ttsByocApiKey: text("tts_byoc_api_key"), // User BYOC TTS API key
+  ttsByocModel: text("tts_byoc_model"), // Model name for BYOC TTS
+  ttsByocVoice: text("tts_byoc_voice"), // Voice ID for BYOC TTS
+  tutorVoiceProfiles: jsonb("tutor_voice_profiles").default('{}'), // Per-tutor-mode voice personas (socratic/feynman/direct/mentor) + WebRTC settings
   ttsReferenceAudio: text("tts_reference_audio"), // base64-encoded reference audio for voice cloning
   ttsPlaybackSpeed: text("tts_playback_speed").default("1.0"), // playback speed as string to avoid float issues
   ttsQwenMode: text("tts_qwen_mode").default("custom_voice"), // Qwen3-TTS mode: "custom_voice", "voice_design", "voice_clone"
@@ -265,6 +273,24 @@ export const ttsAudioCache = pgTable("tts_audio_cache", {
   createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
 }, (table) => ({
   unitVoiceUnique: uniqueIndex("tts_audio_cache_unit_voice_unique").on(table.unitId, table.voiceConfigHash),
+}));
+
+// Disk / Object-backed compressed binary TTS audio index (replaces bloated Postgres base64 blobs)
+export const ttsAudioObjects = pgTable("tts_audio_objects", {
+  id: serial("id").primaryKey(),
+  unitId: integer("unit_id").references(() => lessonUnits.id, { onDelete: "cascade" }),
+  voiceConfigHash: text("voice_config_hash").notNull(),
+  provider: text("provider").default("synapse_cloud").notNull(),
+  format: text("format").default("mp3").notNull(),
+  filePath: text("file_path").notNull(),
+  byteSize: integer("byte_size").default(0).notNull(),
+  durationSec: doublePrecision("duration_sec"),
+  charCount: integer("char_count").default(0).notNull(),
+  isSharedCatalog: boolean("is_shared_catalog").default(false).notNull(),
+  createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+  lastAccessedAt: timestamp("last_accessed_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+}, (table) => ({
+  unitVoiceUnique: uniqueIndex("tts_audio_objects_unit_voice_unique").on(table.unitId, table.voiceConfigHash),
 }));
 
 // Learning Pathways (curated groupings like Physics, Engineering, Role/Career Roadmaps, etc.)
@@ -791,6 +817,7 @@ export const topicLearningPrefs = pgTable("topic_learning_prefs", {
   paceMode: text("pace_mode").default("balanced").notNull(), // fast_track | balanced | rigorous
   interestFocus: text("interest_focus"), // optional user-defined interest lens for breadth/depth navigation
   technicalLevel: text("technical_level"), // optional per-topic level: beginner | intermediate | advanced | expert | null (auto)
+  audioPreloadMode: text("audio_preload_mode").default("off"), // off | lookahead_2 | full_course
   updatedAt: timestamp("updated_at").default(sql`CURRENT_TIMESTAMP`),
 });
 
