@@ -424,7 +424,7 @@ function useTTSImpl(): UseTTSReturn {
       const stored = localStorage.getItem(PRESET_STORAGE_KEY);
       if (stored && VALID_PRESET_SET.has(stored)) return stored;
     } catch { /* ignore */ }
-    return "browser";
+    return "synapse_cloud";
   });
 
   const [kokoroVoice, setKokoroVoiceState] = useState<string>(() => {
@@ -660,9 +660,9 @@ function useTTSImpl(): UseTTSReturn {
 
   useEffect(() => {
     if (!ttsSettings) return;
-    const raw = ttsSettings.voicePreset || "browser";
+    const raw = ttsSettings.voicePreset || (ttsSettings.synapseCloudConfigured ? "synapse_cloud" : "browser");
     const LEGACY_QWEN = new Set(["aria", "nova", "echo", "onyx", "fable", "shimmer", "lyra", "sage", "orion"]);
-    const normalized = LEGACY_QWEN.has(raw) ? "qwen" : VALID_PRESET_SET.has(raw) ? raw : "browser";
+    const normalized = LEGACY_QWEN.has(raw) ? "qwen" : VALID_PRESET_SET.has(raw) ? raw : "synapse_cloud";
     serverVoicePresetRef.current = normalized;
     setServerVoicePresetState(normalized);
     try { localStorage.setItem(PRESET_STORAGE_KEY, normalized); } catch { /* ignore */ }
@@ -987,7 +987,12 @@ function useTTSImpl(): UseTTSReturn {
    * with ZERO preceding awaits, and MUST NOT run Chrome's pause()/resume() keep-alive on WebKit.
    */
   const speakBrowserChunkSync = useCallback(
-    (text: string, myRunId: number, allowRetry = true): Promise<void> => {
+    (
+      text: string,
+      myRunId: number,
+      allowRetry = true,
+      onAudioStart?: () => void,
+    ): Promise<void> => {
       return new Promise((resolve, reject) => {
         if (cancelledRef.current || runIdRef.current !== myRunId) {
           reject(new Error("cancelled"));
@@ -1019,21 +1024,21 @@ function useTTSImpl(): UseTTSReturn {
         let started = false;
         let settled = false;
         let startWatchdog: ReturnType<typeof setTimeout> | null = null;
+        let maxDurationTimer: ReturnType<typeof setTimeout> | null = null;
         let keepAliveTimer: ReturnType<typeof setInterval> | null = null;
 
         const cleanupTimers = () => {
           if (startWatchdog) { clearTimeout(startWatchdog); startWatchdog = null; }
+          if (maxDurationTimer) { clearTimeout(maxDurationTimer); maxDurationTimer = null; }
           if (keepAliveTimer) { clearInterval(keepAliveTimer); keepAliveTimer = null; }
         };
 
-        // Longer grace on iOS where Siri/Enhanced voice init can take ~1-2s on first utterance
-        const watchdogMs = deviceProfile.isIOS ? 5000 : 3500;
+        // IMPORTANT: Do NOT trust `synth.speaking === true` without `onstart`!
+        // On Linux Brave/Chromium without speech-dispatcher, `synth.speak()` flips `synth.speaking = true`
+        // while NEVER firing `onstart` or `onend` and emitting zero sound.
+        const watchdogMs = deviceProfile.isIOS ? 5000 : 2800;
         startWatchdog = setTimeout(() => {
           if (settled || started) return;
-          if (synth.speaking) {
-            started = true;
-            return;
-          }
           settled = true;
           cleanupTimers();
           try { synth.cancel(); } catch { /* ignore */ }
@@ -1043,6 +1048,16 @@ function useTTSImpl(): UseTTSReturn {
         utterance.onstart = () => {
           started = true;
           if (startWatchdog) { clearTimeout(startWatchdog); startWatchdog = null; }
+          onAudioStart?.();
+          // Hard ceiling so a stalled engine can never hang forever even after onstart
+          const estMaxMs = Math.max(18_000, Math.round((trimmed.length * 170) / Math.max(0.5, rateRef.current)));
+          maxDurationTimer = setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            cleanupTimers();
+            try { synth.cancel(); } catch { /* ignore */ }
+            reject(new Error("synthesis-stalled"));
+          }, estMaxMs);
           // Desktop Chrome only! Running pause()/resume() on iOS/Safari kills WebKit speech.
           if (!deviceProfile.isIOS && !deviceProfile.isSafari) {
             keepAliveTimer = setInterval(() => {
@@ -1074,7 +1089,7 @@ function useTTSImpl(): UseTTSReturn {
           }
           if ((e.error === "interrupted" || e.error === "canceled") && allowRetry) {
             setTimeout(() => {
-              speakBrowserChunkSync(trimmed, myRunId, false).then(resolve, reject);
+              speakBrowserChunkSync(trimmed, myRunId, false, onAudioStart).then(resolve, reject);
             }, 90);
             return;
           }
@@ -1103,10 +1118,10 @@ function useTTSImpl(): UseTTSReturn {
       chunks: string[],
       myRunId: number,
       onProgress?: (idx: number, total: number) => void,
+      onAudioStart?: () => void,
     ): Promise<boolean> => {
       if (!BROWSER_SPEECH_SUPPORTED || chunks.length === 0) return Promise.resolve(false);
       const synth = window.speechSynthesis;
-      // Only cancel synchronously if actively speaking; avoid async sleep before chunk 0!
       try {
         if (synth.speaking || synth.pending || synth.paused) {
           synth.cancel();
@@ -1115,7 +1130,7 @@ function useTTSImpl(): UseTTSReturn {
 
       // Fire chunk 0 IMMEDIATELY and synchronously inside the user gesture!
       onProgress?.(0, chunks.length);
-      const firstPromise = speakBrowserChunkSync(chunks[0], myRunId);
+      const firstPromise = speakBrowserChunkSync(chunks[0], myRunId, true, onAudioStart);
 
       return (async () => {
         try {
@@ -1143,7 +1158,12 @@ function useTTSImpl(): UseTTSReturn {
       poolTargetRef.current = 1;
       return 1;
     }
-    const target = deviceProfile.hardwareConcurrency >= 8 && (deviceProfile.deviceMemoryGb ?? 4) >= 8 ? 2 : 1;
+    const cores = deviceProfile.hardwareConcurrency || 4;
+    const mem = deviceProfile.deviceMemoryGb ?? 8;
+    let target = 2;
+    if (cores >= 16 && mem >= 8) target = 4;
+    else if (cores >= 8 && mem >= 8) target = 3;
+    else if (cores < 4 || mem < 4) target = 1;
     poolTargetRef.current = target;
     return target;
   }, [deviceProfile]);
@@ -1602,34 +1622,33 @@ function useTTSImpl(): UseTTSReturn {
         const blocks = splitIntoKokoroBlocks(txt, true, deviceProfile.isMobile);
         if (blocks.length === 0) return false;
 
-        const PREFETCH_AHEAD = deviceProfile.isMobile ? 1 : 2;
-        let prefetchTarget = 0;
-        let prefetching = false;
+        // Dispatch prefetch blocks IN PARALLEL across the worker pool (fixes sequential 1-worker bottleneck!)
+        const poolSize = getPoolTarget();
+        const PREFETCH_AHEAD = deviceProfile.isMobile ? 2 : Math.max(4, poolSize * 2);
 
-        const pump = (upTo: number) => {
-          prefetchTarget = Math.max(prefetchTarget, Math.min(blocks.length, upTo));
-          if (prefetching) return;
-          prefetching = true;
-          void (async () => {
-            try {
-              for (let idx = 1; idx < prefetchTarget; idx++) {
-                if (cancelledRef.current || runIdRef.current !== myRunId) break;
-                if (kokoroBlobCacheRef.current.has(`${voice}::${blocks[idx]}`)) continue;
-                try { await getKokoroBlockBlob(blocks[idx], voice); } catch { break; }
-              }
-            } finally {
-              prefetching = false;
-            }
-          })();
+        const pumpParallel = (fromIdx: number) => {
+          const endIdx = Math.min(blocks.length, fromIdx + PREFETCH_AHEAD);
+          for (let idx = fromIdx; idx < endIdx; idx++) {
+            if (cancelledRef.current || runIdRef.current !== myRunId) break;
+            const key = `${voice}::${blocks[idx]}`;
+            if (kokoroBlobCacheRef.current.has(key) || kokoroInFlightRef.current.has(key)) continue;
+            void getKokoroBlockBlob(blocks[idx], voice).catch(() => {});
+          }
         };
 
         const collectedBlobs: Blob[] = [];
+        // Start warming up block 1+ immediately on sibling workers once worker 0 is ready
+        if (poolSize > 1 && blocks.length > 1) {
+          setTimeout(() => {
+            if (!cancelledRef.current && runIdRef.current === myRunId) pumpParallel(1);
+          }, 50);
+        }
         for (let bi = 0; bi < blocks.length; bi++) {
           if (cancelledRef.current || runIdRef.current !== myRunId) return true;
           const blob = await getKokoroBlockBlob(blocks[bi], voice);
           if (cancelledRef.current || runIdRef.current !== myRunId) return true;
           collectedBlobs.push(blob);
-          pump(bi + 1 + PREFETCH_AHEAD);
+          pumpParallel(bi + 1);
 
           setState((prev) => ({
             ...prev,
@@ -1668,7 +1687,7 @@ function useTTSImpl(): UseTTSReturn {
         return false;
       }
     },
-    [deviceProfile.isMobile, getKokoroBlockBlob, playBlobAudio],
+    [deviceProfile.isMobile, getKokoroBlockBlob, getPoolTarget, playBlobAudio],
   );
 
   // ── Primary `speak()` Entry Point ────────────────────────────────────────
@@ -1688,14 +1707,18 @@ function useTTSImpl(): UseTTSReturn {
       const currentPreset = serverVoicePresetRef.current;
       const voiceTier = getVoiceTier(currentPreset);
 
-      // ── CRITICAL iOS FIX: Browser Voice runs SYNCHRONOUSLY inside user tap gesture! ──
+      // ── CRITICAL iOS FIX + LINUX BRAVE GUARD: Browser Voice runs SYNCHRONOUSLY inside user tap gesture! ──
       if (voiceTier === "server") {
         const chunks = splitIntoBrowserChunks(text);
         if (chunks.length === 0) return;
+        const isLinuxNoVoices =
+          typeof navigator !== "undefined" &&
+          /linux/i.test(navigator.userAgent || "") &&
+          window.speechSynthesis.getVoices().length === 0;
         setState((prev) => ({
           ...prev,
-          isLoading: false,
-          isSpeaking: true,
+          isLoading: true,
+          isSpeaking: false,
           isPaused: false,
           error: null,
           progress: 0,
@@ -1709,9 +1732,18 @@ function useTTSImpl(): UseTTSReturn {
           activeTrackTitle: meta?.unitTitle || "Listening",
           activeCourseTitle: meta?.courseTitle || null,
         }));
-        const ok = await runBrowserChunksSync(chunks, myRunId, (i, total) => {
-          setState((prev) => ({ ...prev, progress: Math.round(((i + 1) / total) * 100) }));
-        });
+        const ok = await runBrowserChunksSync(
+          chunks,
+          myRunId,
+          (i, total) => {
+            setState((prev) => ({ ...prev, progress: Math.round(((i + 1) / total) * 100) }));
+          },
+          () => {
+            if (runIdRef.current === myRunId && !cancelledRef.current) {
+              setState((prev) => ({ ...prev, isLoading: false, isSpeaking: true }));
+            }
+          },
+        );
         if (runIdRef.current !== myRunId) return;
         if (ok) {
           if (!cancelledRef.current) {
@@ -1719,19 +1751,20 @@ function useTTSImpl(): UseTTSReturn {
           }
           return;
         }
-        if (!browserFallbackNotifiedRef.current) {
-          browserFallbackNotifiedRef.current = true;
-          toast({
-            title: "Browser speech unavailable",
-            description: "Try Synapse Cloud Voice (~$0.10/hr with Credits) or Local Kokoro in Voice Settings.",
-            duration: 6000,
-          });
-        }
+        const errDetail = isLinuxNoVoices
+          ? "Linux Brave/Chromium has no OS speech voices installed (missing speech-dispatcher). Switch to Synapse Cloud Voice (~$0.10/hr) or Local Kokoro in Voice Settings."
+          : "Browser voice did not start on this device. Switch to Synapse Cloud Voice (~$0.10/hr) or Local Kokoro in Voice Settings.";
+        toast({
+          title: "Browser Voice unavailable",
+          description: errDetail,
+          variant: "destructive",
+          duration: 7500,
+        });
         setState((prev) => ({
           ...prev,
           isLoading: false,
           isSpeaking: false,
-          error: "Browser voice did not start. Switch to Synapse Cloud Voice or Kokoro in Voice Settings.",
+          error: errDetail,
         }));
         return;
       }
@@ -1827,6 +1860,9 @@ function useTTSImpl(): UseTTSReturn {
       runBrowserChunksSync,
       unlockMediaAudio,
       speakTextViaKokoro,
+      getKokoroBlockBlob,
+      getPoolTarget,
+      deviceProfile.isMobile,
       fetchUnitBinaryBlob,
       fetchTextBinaryBlob,
       playBlobAudio,
@@ -1864,7 +1900,7 @@ function useTTSImpl(): UseTTSReturn {
         return speak(combined, meta.unitId, meta);
       }
 
-      // ── Synchronous iOS Safari Browser Speech for sections ──
+      // ── Synchronous iOS Safari Browser Speech + Linux Brave Guard for sections ──
       if (voiceTier === "server") {
         // Flatten remaining sections into tagged chunks so chunk 0 fires synchronously in the tap!
         const taggedChunks: { sectionIdx: number; label: string; text: string }[] = [];
@@ -1876,10 +1912,15 @@ function useTTSImpl(): UseTTSReturn {
         }
         if (taggedChunks.length === 0) return;
 
+        const isLinuxNoVoices =
+          typeof navigator !== "undefined" &&
+          /linux/i.test(navigator.userAgent || "") &&
+          window.speechSynthesis.getVoices().length === 0;
+
         setState((prev) => ({
           ...prev,
-          isLoading: false,
-          isSpeaking: true,
+          isLoading: true,
+          isSpeaking: false,
           isPaused: false,
           error: null,
           progress: 0,
@@ -1906,6 +1947,11 @@ function useTTSImpl(): UseTTSReturn {
               progress: Math.round(((idx + 1) / total) * 100),
             }));
           },
+          () => {
+            if (runIdRef.current === myRunId && !cancelledRef.current) {
+              setState((prev) => ({ ...prev, isLoading: false, isSpeaking: true }));
+            }
+          },
         );
         if (runIdRef.current !== myRunId) return;
         if (ok && !cancelledRef.current) {
@@ -1921,11 +1967,20 @@ function useTTSImpl(): UseTTSReturn {
           return;
         }
         if (!ok) {
+          const errDetail = isLinuxNoVoices
+            ? "Linux Brave/Chromium has no OS speech voices installed (missing speech-dispatcher). Switch to Synapse Cloud Voice (~$0.10/hr) or Local Kokoro in Voice Settings."
+            : "Native browser voice didn't start. Open Voice Settings to pick Synapse Cloud Voice or Kokoro.";
+          toast({
+            title: "Browser Voice unavailable",
+            description: errDetail,
+            variant: "destructive",
+            duration: 7500,
+          });
           setState((prev) => ({
             ...prev,
             isLoading: false,
             isSpeaking: false,
-            error: "Native browser voice didn't start. Open Voice Settings to pick Synapse Cloud Voice or Kokoro.",
+            error: errDetail,
           }));
         }
         return;
@@ -1951,6 +2006,113 @@ function useTTSImpl(): UseTTSReturn {
       }));
 
       try {
+        // ── Cross-Section Parallel Kokoro Pipeline (eliminates inter-paragraph dead air!) ──
+        if (voiceTier === "local") {
+          const voice = kokoroVoiceRef.current;
+          // If starting from section 0 and full unit is already preloaded in IndexedDB, play it instantly!
+          if (start === 0 && meta?.unitId) {
+            const offline = await getOfflineUnitAudio(meta.unitId, `kokoro:${voice}`);
+            if (offline) {
+              setState((prev) => ({ ...prev, isLoading: false, isSpeaking: true, isOfflineHit: true }));
+              await playBlobAudio(offline.blob, myRunId, {
+                trackTitle: meta.unitTitle || "Lesson Audio",
+                courseTitle: meta.courseTitle,
+                trackProgress: true,
+              });
+              if (!cancelledRef.current && runIdRef.current === myRunId) {
+                setState((prev) => ({ ...prev, isLoading: false, isSpeaking: false, progress: 100, currentSectionIndex: -1, totalSections: 0, currentSectionLabel: null }));
+              }
+              return;
+            }
+          }
+
+          // Flatten ALL remaining sections into one continuous tagged block queue so Workers 2-4
+          // synthesize Section N+1 in parallel while Section N is still playing!
+          const flatBlocks: { sectionIdx: number; label: string; text: string }[] = [];
+          for (let si = start; si < sections.length; si++) {
+            const sBlocks = splitIntoKokoroBlocks(sections[si].text, si === start, deviceProfile.isMobile);
+            for (const b of sBlocks) {
+              flatBlocks.push({ sectionIdx: si, label: sections[si].label, text: b });
+            }
+          }
+          if (flatBlocks.length === 0) return;
+
+          const poolSize = getPoolTarget();
+          const PREFETCH_AHEAD = deviceProfile.isMobile ? 2 : Math.max(4, poolSize * 2);
+          const pumpFlatParallel = (fromIdx: number) => {
+            const endIdx = Math.min(flatBlocks.length, fromIdx + PREFETCH_AHEAD);
+            for (let idx = fromIdx; idx < endIdx; idx++) {
+              if (cancelledRef.current || runIdRef.current !== myRunId) break;
+              const txtBlock = flatBlocks[idx].text;
+              const key = `${voice}::${txtBlock}`;
+              if (kokoroBlobCacheRef.current.has(key) || kokoroInFlightRef.current.has(key)) continue;
+              void getKokoroBlockBlob(txtBlock, voice).catch(() => {});
+            }
+          };
+
+          if (poolSize > 1 && flatBlocks.length > 1) {
+            setTimeout(() => {
+              if (!cancelledRef.current && runIdRef.current === myRunId) pumpFlatParallel(1);
+            }, 50);
+          }
+
+          const collectedBlobs: Blob[] = [];
+          for (let bi = 0; bi < flatBlocks.length; bi++) {
+            if (cancelledRef.current || runIdRef.current !== myRunId) break;
+            const item = flatBlocks[bi];
+            const blob = await getKokoroBlockBlob(item.text, voice);
+            if (cancelledRef.current || runIdRef.current !== myRunId) break;
+            collectedBlobs.push(blob);
+            pumpFlatParallel(bi + 1);
+
+            setState((prev) => ({
+              ...prev,
+              isLoading: false,
+              isSpeaking: true,
+              isOfflineHit: false,
+              usingServerTTS: false,
+              currentSectionIndex: item.sectionIdx,
+              currentSectionLabel: item.label,
+              activeTrackTitle: meta?.unitTitle ? `${meta.unitTitle} · ${item.label}` : item.label,
+              progress: Math.round(((bi + 1) / flatBlocks.length) * 100),
+            }));
+
+            await playBlobAudio(blob, myRunId, {
+              trackTitle: meta?.unitTitle ? `${meta.unitTitle} · ${item.label}` : item.label,
+              courseTitle: meta?.courseTitle,
+            });
+          }
+
+          if (start === 0 && meta?.unitId && meta?.topicId && collectedBlobs.length === flatBlocks.length && !cancelledRef.current) {
+            void concatWavBlobs(collectedBlobs)
+              .then((merged) =>
+                saveOfflineUnitAudio({
+                  topicId: meta.topicId!,
+                  unitId: meta.unitId!,
+                  voiceKey: `kokoro:${voice}`,
+                  unitTitle: meta.unitTitle,
+                  courseTitle: meta.courseTitle,
+                  format: "wav",
+                  blob: merged,
+                }),
+              )
+              .catch(() => {});
+          }
+
+          if (!cancelledRef.current && runIdRef.current === myRunId) {
+            setState((prev) => ({
+              ...prev,
+              isLoading: false,
+              isSpeaking: false,
+              progress: 100,
+              currentSectionIndex: -1,
+              totalSections: 0,
+              currentSectionLabel: null,
+            }));
+          }
+          return;
+        }
+
         let nextBinaryPromise: Promise<{ blob: Blob; chargedMicros: number }> | null = null;
 
         for (let i = start; i < sections.length; i++) {
@@ -1966,15 +2128,6 @@ function useTTSImpl(): UseTTSReturn {
 
           const sectionText = cleanTextForTTS(sections[i].text);
           if (!sectionText) continue;
-
-          if (voiceTier === "local") {
-            const ok = await speakTextViaKokoro(sectionText, myRunId, {
-              unitTitle: label,
-              courseTitle: meta?.courseTitle,
-            });
-            if (!ok) throw new Error(kokoroLoadError || "Local Kokoro failed on this device.");
-            continue;
-          }
 
           // Binary-streamed section with 1-section lookahead prefetch
           let currentRes: { blob: Blob; chargedMicros: number };
@@ -2039,6 +2192,9 @@ function useTTSImpl(): UseTTSReturn {
       runBrowserChunksSync,
       unlockMediaAudio,
       speakTextViaKokoro,
+      getKokoroBlockBlob,
+      getPoolTarget,
+      deviceProfile.isMobile,
       fetchTextBinaryBlob,
       playBlobAudio,
       kokoroLoadError,

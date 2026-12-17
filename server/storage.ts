@@ -2816,7 +2816,11 @@ export class DatabaseStorage implements IStorage {
     const profile = await this.getUserProfile(userId);
     const rawTutorProfiles = (profile as any)?.tutorVoiceProfiles;
     return {
-      voicePreset: profile?.ttsVoicePreset || "browser",
+      voicePreset:
+        profile?.ttsVoicePreset ||
+        (process.env.DEEPINFRA_API_KEY?.trim() || process.env.SYNAPSE_TTS_API_KEY?.trim()
+          ? "synapse_cloud"
+          : "browser"),
       cloudVoice: (profile as any)?.ttsCloudVoice || "af_bella",
       qwenModelSize: (profile as any)?.ttsQwenModelSize || "0.6B",
       byocProvider: (profile as any)?.ttsByocProvider || null,

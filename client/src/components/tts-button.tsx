@@ -643,8 +643,8 @@ export function TTSButton({
                     </select>
                   </>
                 ) : (
-                  <p className="text-[10px] text-muted-foreground">
-                    Using browser default voice. If no OS voices appear, try Kokoro (CPU/WASM) below.
+                  <p className="text-[10px] text-amber-600 dark:text-amber-400">
+                    No OS system voices found (common on Linux Brave/Chromium without <code>speech-dispatcher</code>). Use <strong>Synapse Cloud Voice</strong> (~$0.10/hr) or <strong>Kokoro On-Device</strong> instead.
                   </p>
                 )}
               </div>

@@ -366,48 +366,71 @@ async function callDeepInfraKokoro(text: string, voice: string, model: string, a
   return { buffer: concatAudioBuffers(parts, detectedFmt), format: detectedFmt };
 }
 
+function mapToInworldVoice(voiceId?: string): string {
+  if (voiceId && !voiceId.includes("_") && voiceId.length <= 40) return voiceId;
+  if (!voiceId) return "Sarah";
+  if (voiceId.startsWith("bm_")) return "Alex";
+  if (voiceId.startsWith("am_")) return "Dennis";
+  if (voiceId.startsWith("bf_")) return "Ashley";
+  return "Sarah";
+}
+
 async function callInworldSpeech(params: {
   apiKey: string;
   text: string;
   voiceId?: string;
   modelId?: string;
-}): Promise<{ buffer: Buffer; format: string }> {
-  const chunks = splitTextForCloudChunks(params.text, 1400);
+}): Promise<{ buffer: Buffer; format: string; processedChars: number }> {
+  const chunks = splitTextForCloudChunks(params.text, 1600);
   const parts: Buffer[] = [];
   let fmt = "mp3";
+  let processedChars = 0;
   const authHeader = params.apiKey.trim().startsWith("Basic ") || params.apiKey.trim().startsWith("Bearer ")
     ? params.apiKey.trim()
     : `Basic ${params.apiKey.trim()}`;
+  const resolvedVoice = mapToInworldVoice(params.voiceId);
+  const modelId = params.modelId || "inworld-tts-2-flash";
 
-  for (const chunk of chunks) {
-    const res = await fetch("https://api.inworld.ai/tts/v1/voice", {
-      method: "POST",
-      headers: {
-        Authorization: authHeader,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        text: chunk,
-        voiceId: params.voiceId || "Dennis",
-        modelId: params.modelId || "inworld-tts-2-flash",
-        audioConfig: { audioEncoding: "MP3" },
+  const CONCURRENCY = 3;
+  for (let i = 0; i < chunks.length; i += CONCURRENCY) {
+    const batch = chunks.slice(i, i + CONCURRENCY);
+    const results = await Promise.all(
+      batch.map(async (chunk) => {
+        const res = await fetch("https://api.inworld.ai/tts/v1/voice", {
+          method: "POST",
+          headers: {
+            Authorization: authHeader,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            text: chunk,
+            voiceId: resolvedVoice,
+            modelId,
+            audioConfig: { audioEncoding: "MP3" },
+          }),
+          signal: AbortSignal.timeout(40_000),
+        });
+        if (!res.ok) {
+          const errText = (await res.text().catch(() => "")).slice(0, 300);
+          throw new Error(`Inworld TTS error (${res.status}): ${errText}`);
+        }
+        const data: any = await res.json();
+        const b64 = data?.audioContent;
+        if (typeof b64 !== "string" || !b64) {
+          throw new Error("Inworld TTS returned no audioContent");
+        }
+        const buf = Buffer.from(b64, "base64");
+        const chars = Number(data?.usage?.processedCharactersCount || chunk.length);
+        return { buf, fmt: detectAudioFormat(buf), chars };
       }),
-      signal: AbortSignal.timeout(40_000),
-    });
-    if (!res.ok) {
-      const errText = (await res.text().catch(() => "")).slice(0, 300);
-      throw new Error(`Inworld TTS error (${res.status}): ${errText}`);
+    );
+    for (const r of results) {
+      fmt = r.fmt;
+      processedChars += r.chars;
+      parts.push(r.buf);
     }
-    const data: any = await res.json();
-    const b64 = data?.audioContent;
-    if (typeof b64 !== "string" || !b64) {
-      throw new Error("Inworld TTS returned no audioContent");
-    }
-    const buf = Buffer.from(b64, "base64");
-    fmt = detectAudioFormat(buf);
-    parts.push(buf);
   }
-  return { buffer: concatAudioBuffers(parts, fmt), format: fmt };
+  return { buffer: concatAudioBuffers(parts, fmt), format: fmt, processedChars };
 }
 
 async function callDeepgramAura(params: {
@@ -659,10 +682,15 @@ export async function synthesizeUnifiedTts(req: UnifiedTtsRequest): Promise<Unif
           const res = await callInworldSpeech({
             apiKey: inworldKey,
             text: boundedText,
-            voiceId: req.cloudVoice && !req.cloudVoice.includes("_") ? req.cloudVoice : "Dennis",
+            voiceId: req.cloudVoice,
             modelId: spec.model.includes("inworld") ? spec.model : "inworld-tts-2-flash",
           });
-          return { result: res, actualRawUsd: est.rawCostUsd, promptUnits: charCount };
+          const actualRawUsd = (Math.max(charCount, res.processedChars) / 1_000_000) * spec.rawUsdPer1MChars;
+          return {
+            result: { buffer: res.buffer, format: res.format },
+            actualRawUsd,
+            promptUnits: res.processedChars || charCount,
+          };
         }
         const chunks = splitTextForCloudChunks(boundedText, 2400);
         const parts: Buffer[] = [];

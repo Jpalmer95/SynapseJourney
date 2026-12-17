@@ -240,7 +240,7 @@ export const userProfiles = pgTable("user_profiles", {
   oauthSubscriptions: jsonb("oauth_subscriptions").default('{}'), // BYOS OAuth subscription tokens (AES-256-GCM encrypted per provider)
   preferredAiProvider: text("preferred_ai_provider").default("openai"), // "openai", "huggingface", "ollama", "lmstudio", "custom_openai", "openrouter", "xai_oauth", "nous_oauth", "openai_codex", "minimax_oauth"
   preferredModel: text("preferred_model"), // Specific model name for the provider
-  ttsVoicePreset: text("tts_voice_preset").default("browser"), // TTS engine: "browser", "kokoro", "synapse_cloud", "synapse_expressive", "byoc_tts", "qwen", or "custom"
+  ttsVoicePreset: text("tts_voice_preset").default("synapse_cloud"), // TTS engine: "synapse_cloud", "synapse_expressive", "browser", "kokoro", "byoc_tts", "qwen", or "custom"
   ttsCloudVoice: text("tts_cloud_voice").default("af_bella"), // Voice ID for Synapse Cloud / Kokoro cloud narration
   ttsQwenModelSize: text("tts_qwen_model_size").default("0.6B"), // "0.6B" (fast) | "1.7B" (studio)
   ttsByocProvider: text("tts_byoc_provider"), // openai_compat | deepinfra | deepgram | inworld | cartesia | openai | elevenlabs | local_server
