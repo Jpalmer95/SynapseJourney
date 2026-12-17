@@ -706,13 +706,19 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
   };
 
   // Fetch lesson content when a unit is selected
-  const { data: unitContent, isLoading: isLoadingContent } = useQuery<{
+  const {
+    data: unitContent,
+    isLoading: isLoadingContent,
+    error: unitContentError,
+    refetch: refetchUnitContent,
+  } = useQuery<{
     unit: LessonUnit;
     content: LessonContent | NextGenContent;
     isNextGen?: boolean;
   }>({
     queryKey: ["/api/lessons/unit", selectedUnit?.id, "content"],
     enabled: !!selectedUnit && !selectedUnit.locked,
+    retry: false,
   });
 
   // Fetch user XP
@@ -2891,8 +2897,45 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
                 </div>
               </div>
             ) : (
-              <div className="text-center py-20 text-muted-foreground">
-                Unable to load content. Please try again.
+              <div className="max-w-lg mx-auto text-center py-16 space-y-4">
+                <p className="text-sm font-medium text-foreground">
+                  Unable to load or generate this lesson right now.
+                </p>
+                {unitContentError && (
+                  <p className="text-xs text-muted-foreground rounded-lg border border-amber-500/30 bg-amber-500/10 p-3">
+                    {(() => {
+                      const raw = (unitContentError as Error)?.message || String(unitContentError);
+                      const idx = raw.indexOf("{");
+                      if (idx >= 0) {
+                        try {
+                          const p = JSON.parse(raw.slice(idx));
+                          if (p?.message) return String(p.message);
+                        } catch { /* fall through */ }
+                      }
+                      return raw.replace(/^\d{3}:\s*/, "");
+                    })()}
+                  </p>
+                )}
+                <div className="flex items-center justify-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void refetchUnitContent()}
+                    data-testid="button-retry-unit-content"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
+                    Try Again
+                  </Button>
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      window.location.assign("/settings");
+                    }}
+                    data-testid="button-unit-error-settings"
+                  >
+                    Check Credits / AI Settings
+                  </Button>
+                </div>
               </div>
             )}
           </main>
@@ -3506,7 +3549,7 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
 
             {/* Donate / support builder — optional, not gated compute */}
             <div className="mt-4 p-3 rounded-lg bg-primary/5 border border-primary/15 text-sm text-muted-foreground">
-              All courses and tiers are open. Custom goals and pathways use your own compute (API keys in Settings). Support the mission anytime via Settings → Donate.
+              All courses and tiers are open. Custom goals, lessons, and pathways work with Synapse Prepaid Credits or your own AI keys/subscriptions in Settings. Support the mission anytime via Settings → Donate.
             </div>
             
             {/* Admin batch generation controls */}
@@ -3900,7 +3943,7 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
                         Optional AI Course Expander — Add custom follow-up or cross-domain lessons
                       </span>
                       <span className="text-[10px] text-muted-foreground">
-                        Requires your AI key/subscription in Settings
+                        Uses Synapse Credits or your AI key/subscription in Settings
                       </span>
                     </div>
                     <div className="flex flex-col sm:flex-row gap-2">

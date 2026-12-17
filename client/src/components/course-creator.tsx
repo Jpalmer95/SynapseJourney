@@ -114,21 +114,39 @@ export function CourseCreator({ onStart, launchRequest }: CourseCreatorProps) {
   };
 
   const handleError = (err: any, fallback: string) => {
-    const msg = err?.message || fallback;
-    if (msg.includes("BYOC_REQUIRED")) {
+    const raw = err?.message || fallback;
+    let msg = raw;
+    let code = "";
+    const jsonIdx = typeof raw === "string" ? raw.indexOf("{") : -1;
+    if (jsonIdx >= 0) {
+      try {
+        const parsed = JSON.parse(raw.slice(jsonIdx));
+        if (typeof parsed?.error === "string") code = parsed.error;
+        if (typeof parsed?.message === "string" && parsed.message.trim()) msg = parsed.message.trim();
+      } catch {
+        /* keep raw */
+      }
+    }
+    if (code === "BYOC_REQUIRED" || raw.includes("BYOC_REQUIRED")) {
       toast({
         title: "Choose an AI compute source in Settings",
         description: "Top up Synapse Prepaid Credits, or connect your own subscription / API key / local model (BYOC/BYOS) in Settings.",
         variant: "destructive",
       });
-    } else if (msg.includes("INSUFFICIENT_CREDITS")) {
+    } else if (code === "INSUFFICIENT_CREDITS" || raw.includes("INSUFFICIENT_CREDITS")) {
       toast({
         title: "Insufficient Prepaid Credits",
         description: msg.replace(/^INSUFFICIENT_CREDITS:\s*/i, ""),
         variant: "destructive",
       });
+    } else if (code === "PLATFORM_CREDITS_UPSTREAM_EXHAUSTED" || raw.includes("PLATFORM_CREDITS_UPSTREAM_EXHAUSTED")) {
+      toast({
+        title: "Platform inference credits temporarily unavailable",
+        description: msg.replace(/^PLATFORM_CREDITS_UPSTREAM_EXHAUSTED:\s*/i, ""),
+        variant: "destructive",
+      });
     } else {
-      toast({ title: "Could not build course", description: msg, variant: "destructive" });
+      toast({ title: "Could not build course", description: msg.replace(/^\d{3}:\s*/, ""), variant: "destructive" });
     }
   };
 

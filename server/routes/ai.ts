@@ -1026,13 +1026,13 @@ export async function generateCustomTopicContent(customTopicId: number, title: s
       return;
     }
     
-    // Generate a category for this topic using user's BYOC provider
+    // Generate a category for this topic using user's BYOC provider or Synapse Credits
     const categoryPrompt = `Given the learning topic "${title}" (${description}), suggest the best category name, color (purple, blue, green, orange, pink, or teal), and icon (Brain, Code, Calculator, Beaker, Atom, Book, Music, Wrench, Rocket, Leaf, Flask, or Lightbulb) for this topic. Return JSON: { "name": "Category Name", "color": "blue", "icon": "Code" }`;
     
     const { content: categoryContent } = await generateByokOrPool(
       [{ role: "user", content: categoryPrompt }],
       userConfig,
-      { responseFormat: "json" }
+      { responseFormat: "json", maxTokens: 1024, creditMode: "quiz_distill", creditDescription: `Categorize course: ${title.slice(0, 60)}` }
     );
     
     const fenceMatch = categoryContent.match(/```(?:json)?\s*([\s\S]*?)```/);
@@ -1096,7 +1096,8 @@ export function isUnitUnlocked(
 export async function batchPregenerateUnits(
   units: { id: number; topicId?: number; title: string; difficulty: string; outline?: string | null; contentJson?: unknown }[],
   topic: { title: string; description: string },
-  userId: string
+  userId: string,
+  options?: { allowCredits?: boolean }
 ): Promise<void> {
   try {
     const unitsToGenerate = units.filter(u => u.difficulty !== "nextgen" && !u.contentJson);
@@ -1123,12 +1124,15 @@ export async function batchPregenerateUnits(
       }
     }
 
-    // ── Fall back to AI for any units without seed content (BYOC only) ──────
+    // ── Fall back to AI for any units without seed content (BYOC, or Credits when explicitly requested) ──
     const aiUnits = unitsToGenerate.filter(u => !contentMap.has(u.id));
     if (aiUnits.length > 0) {
       const userProfile = await storage.getUserProfile(userId);
       const userConfig = providerConfigFromProfile(userProfile);
-      if (userConfig.provider !== "synapse_credits" && validateByokCredentials(userConfig).valid) {
+      const canUseAi = options?.allowCredits
+        ? await hasByokOrCredits(userConfig)
+        : userConfig.provider !== "synapse_credits" && validateByokCredentials(userConfig).valid;
+      if (canUseAi) {
         console.log(`[BatchPregen] ${aiUnits.length} units need AI generation for "${topic.title}"`);
         const masteredTopics = await storage.getUserMasteredTopics(userId);
         const aiContentMap = await generateBatchLessonContent(topic, aiUnits, masteredTopics, userConfig);
@@ -1136,7 +1140,7 @@ export async function batchPregenerateUnits(
           contentMap.set(unitId, content);
         }
       } else {
-        console.log(`[BatchPregen] Skipping AI batch pre-generation for "${topic.title}" — user has no BYOC key`);
+        console.log(`[BatchPregen] Skipping silent background pre-generation for "${topic.title}" (on-demand generation active)`);
       }
     }
 
@@ -1467,13 +1471,46 @@ export async function generateLessonOutline(
     );
     return createdUnits;
   } catch (error: any) {
-    if (error?.message?.includes("BYOC_REQUIRED")) {
+    const msg = error?.message || String(error);
+    if (
+      msg.includes("BYOC_REQUIRED") ||
+      msg.includes("INSUFFICIENT_CREDITS") ||
+      msg.includes("CREDITS_RATE_LIMITED") ||
+      msg.includes("CREDITS_NOT_CONFIGURED") ||
+      msg.includes("CREDITS_PRICE_GUARD") ||
+      msg.includes("PLATFORM_CREDITS_UPSTREAM_EXHAUSTED") ||
+      msg.includes("COURSE_PLAN_FAILED")
+    ) {
       throw error;
     }
     console.error("Error generating lesson outline via course planner:", error);
-    // Return deterministic default outline on failure (zero platform AI spend)
-    return getDefaultLessonUnits(topicId, topicTitle);
+    throw new Error(`COURSE_PLAN_FAILED: Could not generate course outline (${msg.slice(0, 200)}).`);
   }
+}
+
+function extractAiJson(raw: string, expectArray = false): string {
+  const fenceMatch = raw.match(/```(?:json)?\s*([\s\S]*?)```/);
+  const cleaned = fenceMatch ? fenceMatch[1].trim() : raw.trim();
+  const openChar = expectArray ? "[" : "{";
+  const closeChar = expectArray ? "]" : "}";
+  const start = cleaned.indexOf(openChar);
+  const end = cleaned.lastIndexOf(closeChar);
+  if (start >= 0 && end > start) {
+    return cleaned.slice(start, end + 1);
+  }
+  return cleaned;
+}
+
+function isPropagatableBillingOrRateError(err: any): boolean {
+  const msg = err?.message || String(err);
+  return (
+    msg.includes("BYOC_REQUIRED") ||
+    msg.includes("INSUFFICIENT_CREDITS") ||
+    msg.includes("CREDITS_RATE_LIMITED") ||
+    msg.includes("CREDITS_NOT_CONFIGURED") ||
+    msg.includes("CREDITS_PRICE_GUARD") ||
+    msg.includes("PLATFORM_CREDITS_UPSTREAM_EXHAUSTED")
+  );
 }
 
 // Generate ALL lesson content for a topic in a single batch API call
@@ -1499,6 +1536,19 @@ export async function generateBatchLessonContent(
   
   if (unitsList.length === 0) {
     return new Map();
+  }
+
+  // Chunk large courses into groups of max 3 units so JSON responses never truncate on max_tokens
+  if (unitsList.length > 3) {
+    const combined = new Map<number, any>();
+    for (let i = 0; i < unitsList.length; i += 3) {
+      const chunk = unitsList.slice(i, i + 3);
+      const chunkMap = await generateBatchLessonContent(topic, chunk, masteredTopics, userConfig);
+      for (const [k, v] of Array.from(chunkMap.entries())) {
+        combined.set(k, v);
+      }
+    }
+    return combined;
   }
 
   // Build per-tier position labels so the AI knows each unit's position within its difficulty tier
@@ -1657,11 +1707,10 @@ The externalResources URLs must be real, working URLs (ocw.mit.edu, arxiv.org, k
     const { content } = await generateByokOrPool(
       [{ role: "user", content: prompt }],
       userConfig,
-      { responseFormat: "json", temperature: 0.7, creditMode: batchCreditMode, creditDescription: `Batch lessons: ${topic.title.slice(0, 70)}` }
+      { responseFormat: "json", temperature: 0.7, maxTokens: 6144, creditMode: batchCreditMode, creditDescription: `Batch lessons: ${topic.title.slice(0, 70)}` }
     );
 
-    const fenceMatch = content.match(/```(?:json)?\s*([\s\S]*?)```/);
-    const parsed = JSON.parse(fenceMatch ? fenceMatch[1].trim() : (content || "{}"));
+    const parsed = JSON.parse(extractAiJson(content || "{}"));
     const resultMap = new Map<number, any>();
     
     // Map the response back to unit IDs
@@ -1674,9 +1723,27 @@ The externalResources URLs must be real, working URLs (ocw.mit.edu, arxiv.org, k
     
     console.log(`[BatchContent] Successfully generated content for ${resultMap.size}/${unitsList.length} units`);
     return resultMap;
-  } catch (error) {
-    console.error("[BatchContent] Error generating batch lesson content:", error);
-    return new Map(); // Return empty map on failure - individual unit generation will be used as fallback
+  } catch (error: any) {
+    if (isPropagatableBillingOrRateError(error)) {
+      throw error;
+    }
+    console.error("[BatchContent] Error generating batch lesson content — falling back to per-unit generation:", error);
+    const fallbackMap = new Map<number, any>();
+    for (let i = 0; i < unitsList.length; i++) {
+      const unit = unitsList[i];
+      const generated = await generateLessonContent(
+        topic,
+        unit,
+        masteredTopics,
+        undefined,
+        { position: i + 1, total: unitsList.length, siblingTitles: unitsList.filter((u) => u.id !== unit.id).map((u) => u.title) },
+        userConfig,
+      );
+      if (generated && !generated._isPlaceholder) {
+        fallbackMap.set(unit.id, generated);
+      }
+    }
+    return fallbackMap;
   }
 }
 
@@ -1853,13 +1920,13 @@ The externalResources URLs must be real, specific, and working (ocw.mit.edu, arx
       {
         responseFormat: "json",
         temperature: 0.7,
+        maxTokens: 6144,
         creditMode: lessonCreditMode,
         creditDescription: `Lesson: ${unit.title.slice(0, 80)}`,
       }
     );
 
-    const fenceMatch = content.match(/```(?:json)?\s*([\s\S]*?)```/);
-    const parsed = JSON.parse(fenceMatch ? fenceMatch[1].trim() : (content || "{}"));
+    const parsed = JSON.parse(extractAiJson(content || "{}"));
 
     // Validate and clean up external resource URLs
     if (parsed.externalResources?.length) {
@@ -1890,13 +1957,14 @@ The externalResources URLs must be real, specific, and working (ocw.mit.edu, arx
 
     return parsed;
   } catch (error: any) {
-    if (error?.message?.includes("BYOC_REQUIRED")) {
+    if (isPropagatableBillingOrRateError(error)) {
       throw error;
     }
     console.error("Error generating lesson content:", error);
     // Return placeholder content with marker - DO NOT save this to DB
     return {
       _isPlaceholder: true,
+      _errorMessage: error?.message || "Lesson generation failed",
       concept: `We're having trouble generating content for "${unit.title}" right now. Please try again in a moment.`,
       analogy: "Content generation is temporarily unavailable.",
       example: {
@@ -1997,7 +2065,7 @@ CRITICAL QUIZ RULES:
 
     return parsed;
   } catch (error: any) {
-    if (error?.message?.includes("BYOC_REQUIRED")) {
+    if (isPropagatableBillingOrRateError(error)) {
       throw error;
     }
     console.error("[OnDemandQuiz] Error generating quiz:", error);
@@ -2166,13 +2234,13 @@ Requirements:
       {
         responseFormat: "json",
         temperature: 0.8,
+        maxTokens: 6144,
         creditMode: nextGenCreditMode,
         creditDescription: `Frontier unit: ${unit.title.slice(0, 80)}`,
       }
     );
 
-    const fenceMatch = content.match(/```(?:json)?\s*([\s\S]*?)```/);
-    const parsed = JSON.parse(fenceMatch ? fenceMatch[1].trim() : (content || "{}")) as Record<string, unknown>;
+    const parsed = JSON.parse(extractAiJson(content || "{}")) as Record<string, unknown>;
 
     // Validate and filter resources + communityForums for dead links
     const { validateResources } = await import("../link-validator");
@@ -2197,7 +2265,7 @@ Requirements:
 
     return parsed;
   } catch (error: any) {
-    if (error?.message?.includes("BYOC_REQUIRED")) {
+    if (isPropagatableBillingOrRateError(error)) {
       throw error;
     }
     console.error("Error generating Next Gen content:", error);
@@ -2330,7 +2398,7 @@ export function getTestCategories(testType: string): string[] {
   return categories[testType.toUpperCase()] || ["General Knowledge"];
 }
 
-export async function generatePracticeTestQuestions(testId: number, testType: string, focusAreas?: string) {
+export async function generatePracticeTestQuestions(testId: number, testType: string, focusAreas?: string, userId?: string) {
   try {
     const categories = getTestCategories(testType);
     const questionsPerCategory = 5;
@@ -2371,12 +2439,37 @@ Guidelines:
 - Distribute questions evenly across categories
 - Do NOT generate essay questions or any format without a definitive correct answer`;
 
-    const content = await generateCourseContent(
-      [{ role: "user", content: prompt }],
-      { responseFormat: "json", temperature: 0.7 }
-    ) || "{}";
+    let content = "{}";
+    if (userId) {
+      const userProfile = await storage.getUserProfile(userId);
+      const userConfig = providerConfigFromProfile(userProfile);
+      if (await hasByokOrCredits(userConfig)) {
+        const res = await generateByokOrPool(
+          [{ role: "user", content: prompt }],
+          userConfig,
+          {
+            responseFormat: "json",
+            temperature: 0.7,
+            maxTokens: 4096,
+            creditMode: "quiz_distill",
+            creditDescription: `Practice test (${testType.toUpperCase()})`,
+          },
+        );
+        content = res.content || "{}";
+      } else {
+        content = await generateCourseContent(
+          [{ role: "user", content: prompt }],
+          { responseFormat: "json", temperature: 0.7 },
+        ) || "{}";
+      }
+    } else {
+      content = await generateCourseContent(
+        [{ role: "user", content: prompt }],
+        { responseFormat: "json", temperature: 0.7 },
+      ) || "{}";
+    }
 
-    const parsed = JSON.parse(content);
+    const parsed = JSON.parse(extractAiJson(content));
 
     if (!parsed.questions || !Array.isArray(parsed.questions)) {
       throw new Error("Invalid AI response format");

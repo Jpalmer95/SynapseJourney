@@ -18,7 +18,36 @@ import {
   CURRENT_GENERATOR_VERSION,
   inferDomainVolatility,
   computeNextRefreshDue,
+  isTechnicalStemSubject,
 } from "@shared/provenance";
+
+function mapCreditOrByokError(err: any): { status: number; code: string; message: string } | null {
+  const msg = err?.message || String(err);
+  if (msg.includes("INSUFFICIENT_CREDITS")) {
+    return { status: 402, code: "INSUFFICIENT_CREDITS", message: msg };
+  }
+  if (msg.includes("BYOC_REQUIRED")) {
+    return {
+      status: 402,
+      code: "BYOC_REQUIRED",
+      message:
+        "Top up Synapse Prepaid Credits, connect a subscription, or add API keys in Settings — or author with Hermes Agent via Personal Access Token.",
+    };
+  }
+  if (msg.includes("CREDITS_RATE_LIMITED")) {
+    return { status: 429, code: "CREDITS_RATE_LIMITED", message: msg };
+  }
+  if (msg.includes("PLATFORM_CREDITS_UPSTREAM_EXHAUSTED") || msg.includes("CREDITS_NOT_CONFIGURED")) {
+    return { status: 503, code: "PLATFORM_CREDITS_UPSTREAM_EXHAUSTED", message: msg };
+  }
+  if (msg.includes("CREDITS_PRICE_GUARD")) {
+    return { status: 503, code: "CREDITS_PRICE_GUARD", message: msg };
+  }
+  if (msg.includes("COURSE_PLAN_FAILED")) {
+    return { status: 502, code: "COURSE_PLAN_FAILED", message: msg.replace(/^COURSE_PLAN_FAILED:\s*/i, "") };
+  }
+  return null;
+}
 
 const depthModes = ["survey", "standard", "deep", "speed_run", "first_principles", "goal"] as const;
 const tutorModes = ["direct", "socratic", "feynman"] as const;
@@ -376,12 +405,9 @@ export function registerLearnRoutes(app: Express) {
               console.error("[learn/goal] failed to roll back topic", createdTopicId, cleanupErr);
             }
           }
-          if (msg.includes("BYOC_REQUIRED")) {
-            return res.status(402).json({
-              error: "BYOC_REQUIRED",
-              message:
-                "Platform free AI is disabled. Add API keys in Settings, or author this goal with Hermes Agent and upload via Personal Access Token (Settings → Hermes token + skill synapse-journey).",
-            });
+          const mapped = mapCreditOrByokError(genErr);
+          if (mapped) {
+            return res.status(mapped.status).json({ error: mapped.code, message: mapped.message });
           }
           throw genErr;
         }
@@ -430,7 +456,8 @@ export function registerLearnRoutes(app: Express) {
         coursePlan: plan || null,
         nextUnit: units[0] || null,
         compute: {
-          byoc: !!profile && !!(profile.xaiKey || profile.geminiKey || profile.openRouterKey || profile.huggingFaceToken || profile.ollamaUrl),
+          byoc: !!profile && !!(profile.xaiKey || profile.geminiKey || profile.openRouterKey || profile.huggingFaceToken || profile.ollamaUrl || profile.lmStudioUrl || profile.customOpenaiUrl),
+          credits: profile?.preferredAiProvider === "synapse_credits",
           preferredProvider: profile?.preferredAiProvider || null,
         },
       });
@@ -534,11 +561,9 @@ export function registerLearnRoutes(app: Express) {
           { learningIntent, goalDescription, userConfig }
         );
       } catch (replanErr: any) {
-        if (replanErr?.message?.includes("BYOC_REQUIRED")) {
-          return res.status(402).json({
-            error: "BYOC_REQUIRED",
-            message: "Connect an AI key in Settings to reshape this curriculum with AI.",
-          });
+        const mapped = mapCreditOrByokError(replanErr);
+        if (mapped) {
+          return res.status(mapped.status).json({ error: mapped.code, message: mapped.message });
         }
         throw replanErr;
       }
@@ -1127,12 +1152,9 @@ export function registerLearnRoutes(app: Express) {
               console.error("[learn/custom-course] failed to roll back topic", createdTopicId, cleanupErr);
             }
           }
-          if (msg.includes("BYOC_REQUIRED")) {
-            return res.status(402).json({
-              error: "BYOC_REQUIRED",
-              message:
-                "Platform free AI is disabled. Add API keys in Settings, or author this course with Hermes Agent and upload via Personal Access Token.",
-            });
+          const mapped = mapCreditOrByokError(genErr);
+          if (mapped) {
+            return res.status(mapped.status).json({ error: mapped.code, message: mapped.message });
           }
           throw genErr;
         }
@@ -1202,7 +1224,13 @@ Respond with ONLY a JSON array of 10 objects:
         const result = await generateByokOrPool(
           [{ role: "user", content: prompt }],
           userConfig,
-          { responseFormat: "json", temperature: 0.9, maxTokens: 2048 }
+          {
+            responseFormat: "json",
+            temperature: 0.9,
+            maxTokens: 3072,
+            creditMode: "general_course",
+            creditDescription: "Explore personalized topic suggestions",
+          }
         );
         const raw = result.content || "[]";
         const fenceMatch = raw.match(/```(?:json)?\s*([\s\S]*?)```/);
@@ -1293,12 +1321,9 @@ Respond with ONLY a JSON array of 10 objects:
         const { planFusionCourse } = await import("../course-planner");
         fusion = await planFusionCourse(inputNames, { courseLength, technicalLevel, userConfig });
       } catch (err: any) {
-        const msg = err?.message || String(err);
-        if (msg.includes("BYOC_REQUIRED")) {
-          return res.status(402).json({
-            error: "BYOC_REQUIRED",
-            message: "Add an AI key in Settings to fuse courses — or ask Hermes Agent to author the fusion and upload it.",
-          });
+        const mapped = mapCreditOrByokError(err);
+        if (mapped) {
+          return res.status(mapped.status).json({ error: mapped.code, message: mapped.message });
         }
         throw err;
       }
@@ -1799,10 +1824,15 @@ Respond with ONLY a JSON array of 2 objects:
   }
 ]`;
 
+      const navCreditMode = isTechnicalStemSubject(`${topic.title} ${effectiveFocus}`)
+        ? "technical_course"
+        : "general_course";
       const aiRes = await generateByokOrPool([{ role: "user", content: prompt }], userConfig, {
         responseFormat: "json",
         temperature: 0.65,
-        maxTokens: 1024,
+        maxTokens: 3072,
+        creditMode: navCreditMode,
+        creditDescription: `${direction === "depth" ? "Depth branch" : "Breadth bridge"}: ${topic.title.slice(0, 60)}`,
       });
       const raw = aiRes.content || "[]";
       const fenceMatch = raw.match(/```(?:json)?\s*([\s\S]*?)```/);
@@ -1854,6 +1884,10 @@ Respond with ONLY a JSON array of 2 objects:
         firstNewUnit: createdUnits[0] || null,
       });
     } catch (error: any) {
+      const mapped = mapCreditOrByokError(error);
+      if (mapped) {
+        return res.status(mapped.status).json({ error: mapped.code, message: mapped.message });
+      }
       console.error("Error navigating breadth/depth:", error);
       res.status(500).json({ error: "Failed to navigate branch", message: error?.message || String(error) });
     }

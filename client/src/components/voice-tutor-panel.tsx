@@ -30,6 +30,7 @@ interface VoiceTutorPanelProps {
 }
 
 type VoiceChannelMode = "conversational" | "webrtc";
+type HandsFreeEngine = "whisper_vad" | "browser_stt";
 
 function setIOSAudioSession(mode: "playback" | "play-and-record") {
   try {
@@ -40,6 +41,41 @@ function setIOSAudioSession(mode: "playback" | "play-and-record") {
   } catch {
     /* non-fatal */
   }
+}
+
+/** Parse clean human-readable message from apiRequest errors like `503: {"error":"...","message":"..."}`. */
+function extractReadableError(err: unknown, fallback: string): string {
+  const raw = err instanceof Error ? err.message : String(err || "");
+  if (!raw.trim()) return fallback;
+  const jsonIdx = raw.indexOf("{");
+  if (jsonIdx >= 0) {
+    try {
+      const parsed = JSON.parse(raw.slice(jsonIdx));
+      if (typeof parsed?.message === "string" && parsed.message.trim()) {
+        return parsed.message.trim();
+      }
+      if (typeof parsed?.error === "string" && parsed.error.trim()) {
+        return parsed.error.trim();
+      }
+    } catch {
+      /* fall through to stripped text */
+    }
+  }
+  return raw.replace(/^\d{3}:\s*/, "").trim() || fallback;
+}
+
+function pickRecorderMimeType(): string {
+  if (typeof MediaRecorder === "undefined") return "";
+  const candidates = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"];
+  for (const mime of candidates) {
+    if (MediaRecorder.isTypeSupported(mime)) return mime;
+  }
+  return "";
+}
+
+function isLikelyBraveBrowser(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return Boolean((navigator as unknown as { brave?: unknown }).brave);
 }
 
 export function VoiceTutorPanel({
@@ -63,6 +99,8 @@ export function VoiceTutorPanel({
 
   const [channelMode, setChannelMode] = useState<VoiceChannelMode>("conversational");
   const [isListening, setIsListening] = useState(false);
+  const [activeHandsFreeEngine, setActiveHandsFreeEngine] = useState<HandsFreeEngine | null>(null);
+  const [vadSpeechDetected, setVadSpeechDetected] = useState(false);
   const [interimText, setInterimText] = useState("");
   const [isRecordingClip, setIsRecordingClip] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
@@ -74,16 +112,44 @@ export function VoiceTutorPanel({
   const [rtcMuted, setRtcMuted] = useState(false);
   const [rtcElapsedSec, setRtcElapsedSec] = useState(0);
 
+  // Refs for stable access inside async/event callbacks (eliminates stale closures)
+  const isSpeakingRef = useRef(isSpeaking);
+  const isTutorThinkingRef = useRef(isTutorThinking);
+  const isTranscribingRef = useRef(isTranscribing);
+  const onUserTranscriptRef = useRef(onUserTranscript);
+  const stopTtsRef = useRef(stopTts);
+  useEffect(() => { isSpeakingRef.current = isSpeaking; }, [isSpeaking]);
+  useEffect(() => { isTutorThinkingRef.current = isTutorThinking; }, [isTutorThinking]);
+  useEffect(() => { isTranscribingRef.current = isTranscribing; }, [isTranscribing]);
+  useEffect(() => { onUserTranscriptRef.current = onUserTranscript; }, [onUserTranscript]);
+  useEffect(() => { stopTtsRef.current = stopTts; }, [stopTts]);
+
+  // Browser SpeechRecognition refs (with backoff & rapid-exit circuit breaker)
   const recognitionRef = useRef<any>(null);
+  const autoRestartConvRef = useRef<boolean>(false);
+  const srRestartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const srStartedAtRef = useRef<number>(0);
+  const srRapidExitCountRef = useRef<number>(0);
+  const browserSttFailedRef = useRef<boolean>(false);
+
+  // Hands-Free Whisper VAD refs (single steady MediaStream + AudioContext analyser)
+  const vadActiveRef = useRef<boolean>(false);
+  const vadStreamRef = useRef<MediaStream | null>(null);
+  const vadAudioCtxRef = useRef<AudioContext | null>(null);
+  const vadIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const vadRecorderRef = useRef<MediaRecorder | null>(null);
+
+  // Push-to-talk clip refs
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recStreamRef = useRef<MediaStream | null>(null);
   const recChunksRef = useRef<Blob[]>([]);
+
+  // WebRTC refs
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const dcRef = useRef<RTCDataChannel | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const rtcTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const autoRestartConvRef = useRef<boolean>(false);
 
   const personaDefaults = DEFAULT_TUTOR_VOICE_PROFILES[tutorMode];
   const personaOverride = tutorVoiceProfiles?.[tutorMode] || {};
@@ -94,14 +160,65 @@ export function VoiceTutorPanel({
   const hasBrowserSTT =
     typeof window !== "undefined" &&
     Boolean((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
+  const hasMicCapture =
+    typeof navigator !== "undefined" &&
+    Boolean(navigator.mediaDevices?.getUserMedia) &&
+    typeof MediaRecorder !== "undefined";
+
+  const stopWhisperVad = useCallback(() => {
+    vadActiveRef.current = false;
+    if (vadIntervalRef.current) {
+      clearInterval(vadIntervalRef.current);
+      vadIntervalRef.current = null;
+    }
+    if (vadRecorderRef.current && vadRecorderRef.current.state !== "inactive") {
+      try {
+        vadRecorderRef.current.onstop = null;
+        vadRecorderRef.current.stop();
+      } catch { /* ignore */ }
+    }
+    vadRecorderRef.current = null;
+    if (vadAudioCtxRef.current) {
+      try { void vadAudioCtxRef.current.close(); } catch { /* ignore */ }
+      vadAudioCtxRef.current = null;
+    }
+    vadStreamRef.current?.getTracks().forEach((t) => t.stop());
+    vadStreamRef.current = null;
+    setVadSpeechDetected(false);
+  }, []);
+
+  const stopBrowserRecognitionOnly = useCallback(() => {
+    autoRestartConvRef.current = false;
+    if (srRestartTimerRef.current) {
+      clearTimeout(srRestartTimerRef.current);
+      srRestartTimerRef.current = null;
+    }
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.onend = null;
+        recognitionRef.current.onerror = null;
+        recognitionRef.current.onresult = null;
+        recognitionRef.current.abort?.();
+        recognitionRef.current.stop?.();
+      } catch { /* ignore */ }
+      recognitionRef.current = null;
+    }
+  }, []);
+
+  const stopConversational = useCallback(() => {
+    stopBrowserRecognitionOnly();
+    stopWhisperVad();
+    setIsListening(false);
+    setActiveHandsFreeEngine(null);
+    setInterimText("");
+    setIOSAudioSession("playback");
+  }, [stopBrowserRecognitionOnly, stopWhisperVad]);
 
   // Clean teardown of all mic / WebRTC resources + restore iOS playback AudioSession
   const cleanupAll = useCallback(() => {
-    autoRestartConvRef.current = false;
-    if (recognitionRef.current) {
-      try { recognitionRef.current.onend = null; recognitionRef.current.stop(); } catch { /* ignore */ }
-      recognitionRef.current = null;
-    }
+    stopBrowserRecognitionOnly();
+    stopWhisperVad();
+
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
       try { mediaRecorderRef.current.stop(); } catch { /* ignore */ }
     }
@@ -128,12 +245,13 @@ export function VoiceTutorPanel({
       remoteAudioRef.current = null;
     }
     setIsListening(false);
+    setActiveHandsFreeEngine(null);
     setIsRecordingClip(false);
     setRtcStatus("idle");
     setRtcElapsedSec(0);
     // Restore iOS audio session back to "playback" so course listening never gets stuck on the quiet earpiece!
     setIOSAudioSession("playback");
-  }, []);
+  }, [stopBrowserRecognitionOnly, stopWhisperVad]);
 
   useEffect(() => {
     return () => {
@@ -141,95 +259,344 @@ export function VoiceTutorPanel({
     };
   }, [cleanupAll]);
 
-  // ── Mode 1: Conversational Hands-Free with Instant Barge-In ──
-  const startBrowserRecognition = useCallback(() => {
+  // Shared Whisper transcription helper (used by both Push-to-Talk & Hands-Free VAD)
+  const transcribeAudioBlob = useCallback(
+    async (blob: Blob, durationSec: number): Promise<string | null> => {
+      if (blob.size < 600) return null;
+      setIsTranscribing(true);
+      isTranscribingRef.current = true;
+      try {
+        const base64 = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve((reader.result as string).split(",")[1]);
+          reader.onerror = reject;
+          reader.readAsDataURL(blob);
+        });
+        const res = await apiRequest("POST", "/api/voice/stt", {
+          audioBase64: base64,
+          mimeType: blob.type || "audio/webm",
+          durationSec: Math.max(0.5, durationSec),
+        });
+        const data = await res.json();
+        const text = typeof data?.text === "string" ? data.text.trim() : "";
+        return text || null;
+      } finally {
+        setIsTranscribing(false);
+        isTranscribingRef.current = false;
+      }
+    },
+    [],
+  );
+
+  // ── Mode 1A: Steady Hands-Free Whisper VAD (works reliably on Brave, Linux, Firefox, Safari & mobile!) ──
+  const startWhisperVadHandsFree = useCallback(async () => {
+    stopBrowserRecognitionOnly();
+    stopWhisperVad();
+
+    if (!hasMicCapture) {
+      toast({
+        title: "Microphone unavailable",
+        description: "This browser does not support microphone capture.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    try {
+      setIOSAudioSession("play-and-record");
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+      vadStreamRef.current = stream;
+
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const audioCtx = new AudioCtx();
+      vadAudioCtxRef.current = audioCtx;
+      if (audioCtx.state === "suspended") {
+        await audioCtx.resume().catch(() => {});
+      }
+
+      const source = audioCtx.createMediaStreamSource(stream);
+      const analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 512;
+      analyser.smoothingTimeConstant = 0.5;
+      source.connect(analyser);
+
+      const timeData = new Uint8Array(analyser.fftSize);
+      const mimeType = pickRecorderMimeType();
+
+      vadActiveRef.current = true;
+      setIsListening(true);
+      setActiveHandsFreeEngine("whisper_vad");
+      setInterimText("");
+
+      const POLL_MS = 80;
+      const SPEECH_START_RMS = 0.024;
+      const BARGE_IN_RMS = 0.068;
+      const SPEECH_CONTINUE_RMS = 0.015;
+      const SILENCE_COMMIT_MS = 1150;
+      const MAX_UTTERANCE_MS = 25_000;
+      const MIN_UTTERANCE_MS = 450;
+
+      let speechHoldTicks = 0;
+      let isCapturingUtterance = false;
+      let recordStartedAt = 0;
+      let lastVoiceAt = 0;
+      let peakRms = 0;
+      let chunks: Blob[] = [];
+
+      const beginUtteranceCapture = () => {
+        if (!vadActiveRef.current || !vadStreamRef.current) return;
+        try {
+          chunks = [];
+          const mr = mimeType
+            ? new MediaRecorder(vadStreamRef.current, { mimeType })
+            : new MediaRecorder(vadStreamRef.current);
+          vadRecorderRef.current = mr;
+          isCapturingUtterance = true;
+          recordStartedAt = Date.now();
+          lastVoiceAt = recordStartedAt;
+          peakRms = SPEECH_START_RMS;
+          setVadSpeechDetected(true);
+
+          mr.ondataavailable = (e) => {
+            if (e.data.size > 0) chunks.push(e.data);
+          };
+          mr.onstop = async () => {
+            vadRecorderRef.current = null;
+            isCapturingUtterance = false;
+            setVadSpeechDetected(false);
+
+            const durationMs = Date.now() - recordStartedAt;
+            const blob = new Blob(chunks, { type: mr.mimeType || mimeType || "audio/webm" });
+            chunks = [];
+
+            if (!vadActiveRef.current) return;
+            if (durationMs < MIN_UTTERANCE_MS || blob.size < 1200 || peakRms < SPEECH_START_RMS) {
+              return;
+            }
+            try {
+              const text = await transcribeAudioBlob(blob, durationMs / 1000);
+              if (text && vadActiveRef.current) {
+                onUserTranscriptRef.current(text);
+              }
+            } catch (err: unknown) {
+              const msg = extractReadableError(err, "Could not transcribe voice clip.");
+              // Stop cleanly on fatal billing/config error so we never loop
+              stopConversational();
+              toast({
+                title: "Hands-Free transcription stopped",
+                description: msg,
+                variant: "destructive",
+              });
+            }
+          };
+          mr.start();
+        } catch (err: unknown) {
+          isCapturingUtterance = false;
+          setVadSpeechDetected(false);
+          stopConversational();
+          toast({
+            title: "Hands-Free mic error",
+            description: extractReadableError(err, "Could not start voice recording."),
+            variant: "destructive",
+          });
+        }
+      };
+
+      const finishUtteranceCapture = () => {
+        if (vadRecorderRef.current && vadRecorderRef.current.state !== "inactive") {
+          try { vadRecorderRef.current.stop(); } catch { /* ignore */ }
+        }
+      };
+
+      vadIntervalRef.current = setInterval(() => {
+        if (!vadActiveRef.current) return;
+        analyser.getByteTimeDomainData(timeData);
+        let sumSq = 0;
+        for (let i = 0; i < timeData.length; i++) {
+          const norm = (timeData[i] - 128) / 128;
+          sumSq += norm * norm;
+        }
+        const rms = Math.sqrt(sumSq / timeData.length);
+        const now = Date.now();
+
+        if (isCapturingUtterance) {
+          if (rms > peakRms) peakRms = rms;
+          if (rms >= SPEECH_CONTINUE_RMS) {
+            lastVoiceAt = now;
+          }
+          if (now - lastVoiceAt >= SILENCE_COMMIT_MS || now - recordStartedAt >= MAX_UTTERANCE_MS) {
+            finishUtteranceCapture();
+          }
+          return;
+        }
+
+        // Wait while tutor is thinking or transcribing so turns never overlap
+        if (isTutorThinkingRef.current || isTranscribingRef.current) {
+          speechHoldTicks = 0;
+          return;
+        }
+
+        // While tutor TTS is speaking, require a stronger sustained voice for intentional barge-in
+        const speakingNow = isSpeakingRef.current;
+        const threshold = speakingNow ? BARGE_IN_RMS : SPEECH_START_RMS;
+        const requiredTicks = speakingNow ? 4 : 2;
+
+        if (rms >= threshold) {
+          speechHoldTicks += 1;
+          if (speechHoldTicks >= requiredTicks) {
+            speechHoldTicks = 0;
+            if (speakingNow) {
+              stopTtsRef.current();
+            }
+            beginUtteranceCapture();
+          }
+        } else {
+          speechHoldTicks = 0;
+        }
+      }, POLL_MS);
+    } catch (err: unknown) {
+      stopConversational();
+      toast({
+        title: "Microphone access unavailable",
+        description: extractReadableError(err, "Allow microphone permission to talk hands-free with your tutor."),
+        variant: "destructive",
+      });
+    }
+  }, [hasMicCapture, stopBrowserRecognitionOnly, stopConversational, stopWhisperVad, toast, transcribeAudioBlob]);
+
+  // ── Mode 1B: Hardened Browser SpeechRecognition (auto-falls back to Whisper VAD on Brave / network error / rapid exit) ──
+  const startHandsFree = useCallback(() => {
+    // Brave blocks Google's cloud SpeechRecognition API (firing instant network errors on start).
+    // Skip straight to our steady Whisper VAD engine on Brave or if browser STT previously failed.
     const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SR) return;
+    if (!SR || isLikelyBraveBrowser() || browserSttFailedRef.current) {
+      void startWhisperVadHandsFree();
+      return;
+    }
+
+    stopBrowserRecognitionOnly();
+    stopWhisperVad();
     setIOSAudioSession("play-and-record");
     autoRestartConvRef.current = true;
-    const rec = new SR();
-    rec.lang = "en-US";
-    rec.continuous = true;
-    rec.interimResults = true;
+    srRapidExitCountRef.current = 0;
 
-    rec.onstart = () => {
-      setIsListening(true);
+    const launchRecognition = () => {
+      if (!autoRestartConvRef.current) return;
+      const rec = new SR();
+      rec.lang = "en-US";
+      rec.continuous = true;
+      rec.interimResults = true;
+
+      rec.onstart = () => {
+        srStartedAtRef.current = Date.now();
+        setIsListening(true);
+        setActiveHandsFreeEngine("browser_stt");
+      };
+
+      rec.onresult = (event: any) => {
+        srRapidExitCountRef.current = 0;
+        let interim = "";
+        let finalChunk = "";
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const txt = event.results[i][0]?.transcript || "";
+          if (event.results[i].isFinal) finalChunk += txt;
+          else interim += txt;
+        }
+        // Instant barge-in using live ref (never stale)
+        if ((interim.trim().length > 2 || finalChunk.trim().length > 1) && isSpeakingRef.current) {
+          stopTtsRef.current();
+        }
+        setInterimText(interim.trim());
+        if (finalChunk.trim().length > 1) {
+          setInterimText("");
+          onUserTranscriptRef.current(finalChunk.trim());
+        }
+      };
+
+      rec.onerror = (e: any) => {
+        const code = String(e?.error || "");
+        if (code === "not-allowed" || code === "audio-capture") {
+          stopConversational();
+          toast({
+            title: "Microphone access denied",
+            description: "Allow microphone permission to talk hands-free with your tutor.",
+            variant: "destructive",
+          });
+          return;
+        }
+        // Brave / Linux Chromium / offline browsers reject cloud Web Speech with network/service-not-allowed.
+        // Immediately stop browser STT and switch cleanly to Whisper VAD instead of looping!
+        if (code === "network" || code === "service-not-allowed" || code === "language-not-supported") {
+          browserSttFailedRef.current = true;
+          stopBrowserRecognitionOnly();
+          toast({
+            title: "Switched Hands-Free to Whisper VAD",
+            description: "Your browser blocks Google Web Speech — using local voice detection + Whisper instead.",
+          });
+          void startWhisperVadHandsFree();
+        }
+      };
+
+      rec.onend = () => {
+        if (!autoRestartConvRef.current) {
+          setIsListening(false);
+          setActiveHandsFreeEngine(null);
+          return;
+        }
+        const elapsed = Date.now() - srStartedAtRef.current;
+        if (elapsed < 1500) {
+          srRapidExitCountRef.current += 1;
+          if (srRapidExitCountRef.current >= 2) {
+            // Circuit breaker: never hammer SpeechRecognition.start() in a tight loop!
+            browserSttFailedRef.current = true;
+            stopBrowserRecognitionOnly();
+            toast({
+              title: "Switched Hands-Free to Whisper VAD",
+              description: "Browser speech recognition ended repeatedly — switched to steady Whisper voice detection.",
+            });
+            void startWhisperVadHandsFree();
+            return;
+          }
+        } else {
+          srRapidExitCountRef.current = 0;
+        }
+        // Gentle 400ms backoff before restarting continuous recognition
+        srRestartTimerRef.current = setTimeout(() => {
+          if (autoRestartConvRef.current) {
+            launchRecognition();
+          }
+        }, 400);
+      };
+
+      recognitionRef.current = rec;
+      srStartedAtRef.current = Date.now();
+      try {
+        rec.start();
+      } catch {
+        browserSttFailedRef.current = true;
+        stopBrowserRecognitionOnly();
+        void startWhisperVadHandsFree();
+      }
     };
 
-    rec.onresult = (event: any) => {
-      let interim = "";
-      let finalChunk = "";
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        const txt = event.results[i][0]?.transcript || "";
-        if (event.results[i].isFinal) finalChunk += txt;
-        else interim += txt;
-      }
-      // Instant barge-in: as soon as learner speaks, stop tutor playback immediately!
-      if ((interim.trim().length > 2 || finalChunk.trim().length > 1) && isSpeaking) {
-        stopTts();
-      }
-      setInterimText(interim.trim());
-      if (finalChunk.trim().length > 1) {
-        setInterimText("");
-        onUserTranscript(finalChunk.trim());
-      }
-    };
+    launchRecognition();
+  }, [stopBrowserRecognitionOnly, stopConversational, stopWhisperVad, startWhisperVadHandsFree, toast]);
 
-    rec.onerror = (e: any) => {
-      if (e?.error === "not-allowed") {
-        autoRestartConvRef.current = false;
-        setIsListening(false);
-        toast({
-          title: "Microphone access denied",
-          description: "Allow microphone permission to talk hands-free with your tutor.",
-          variant: "destructive",
-        });
-      }
-    };
-
-    rec.onend = () => {
-      if (autoRestartConvRef.current) {
-        try { rec.start(); } catch { setIsListening(false); }
-      } else {
-        setIsListening(false);
-      }
-    };
-
-    recognitionRef.current = rec;
-    try {
-      rec.start();
-    } catch {
-      setIsListening(false);
-    }
-  }, [isSpeaking, stopTts, onUserTranscript, toast]);
-
-  const stopConversational = useCallback(() => {
-    autoRestartConvRef.current = false;
-    if (recognitionRef.current) {
-      try { recognitionRef.current.onend = null; recognitionRef.current.stop(); } catch { /* ignore */ }
-      recognitionRef.current = null;
-    }
-    setIsListening(false);
-    setInterimText("");
-    setIOSAudioSession("playback");
-  }, []);
-
-  // Server STT fallback (for browsers without SpeechRecognition or noisy driving)
+  // Server STT Push-to-Talk (Whisper Credits or BYOC OpenAI)
   const toggleServerClipRecording = async () => {
     if (isRecordingClip && mediaRecorderRef.current) {
       mediaRecorderRef.current.stop();
       return;
     }
+    if (isListening) stopConversational();
     if (isSpeaking) stopTts();
     try {
       setIOSAudioSession("play-and-record");
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       recStreamRef.current = stream;
-      const mime = MediaRecorder.isTypeSupported("audio/webm")
-        ? "audio/webm"
-        : MediaRecorder.isTypeSupported("audio/mp4")
-          ? "audio/mp4"
-          : "";
+      const mime = pickRecorderMimeType();
       const mr = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
       recChunksRef.current = [];
       const startedAt = Date.now();
@@ -245,31 +612,17 @@ export function VoiceTutorPanel({
 
         const blob = new Blob(recChunksRef.current, { type: mr.mimeType || "audio/webm" });
         if (blob.size < 400) return;
-        setIsTranscribing(true);
         try {
-          const base64 = await new Promise<string>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => resolve((reader.result as string).split(",")[1]);
-            reader.onerror = reject;
-            reader.readAsDataURL(blob);
-          });
-          const res = await apiRequest("POST", "/api/voice/stt", {
-            audioBase64: base64,
-            mimeType: blob.type || "audio/webm",
-            durationSec: Math.max(0.5, (Date.now() - startedAt) / 1000),
-          });
-          const data = await res.json();
-          if (data?.text?.trim()) {
-            onUserTranscript(data.text.trim());
+          const text = await transcribeAudioBlob(blob, Math.max(0.5, (Date.now() - startedAt) / 1000));
+          if (text) {
+            onUserTranscriptRef.current(text);
           }
-        } catch (err: any) {
+        } catch (err: unknown) {
           toast({
             title: "Transcription unavailable",
-            description: err?.message || "Could not transcribe voice clip.",
+            description: extractReadableError(err, "Could not transcribe voice clip."),
             variant: "destructive",
           });
-        } finally {
-          setIsTranscribing(false);
         }
       };
       mediaRecorderRef.current = mr;
@@ -424,11 +777,10 @@ export function VoiceTutorPanel({
           return prev + 1;
         });
       }, 1000);
-    } catch (err: any) {
+    } catch (err: unknown) {
       cleanupAll();
       setRtcStatus("error");
-      const msg = err?.message || "Could not establish WebRTC voice link.";
-      setRtcError(msg);
+      setRtcError(extractReadableError(err, "Could not establish WebRTC voice link."));
     }
   };
 
@@ -505,12 +857,13 @@ export function VoiceTutorPanel({
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-2">
-              {hasBrowserSTT && (
+              {(hasBrowserSTT || hasMicCapture) && (
                 <Button
                   type="button"
                   size="sm"
                   variant={isListening ? "destructive" : "default"}
-                  onClick={isListening ? stopConversational : startBrowserRecognition}
+                  disabled={isRecordingClip}
+                  onClick={isListening ? stopConversational : startHandsFree}
                   className="h-8 text-xs gap-1.5"
                   data-testid="btn-voice-tutor-listen"
                 >
@@ -550,14 +903,19 @@ export function VoiceTutorPanel({
                 ) : (
                   <>
                     <Mic className="h-3.5 w-3.5" />
-                    {hasBrowserSTT ? "Push-to-Talk (Whisper)" : "Tap to Speak"}
+                    Push-to-Talk (Whisper)
                   </>
                 )}
               </Button>
             </div>
 
             <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-              {isSpeaking ? (
+              {isTranscribing ? (
+                <span className="flex items-center gap-1 text-primary font-medium">
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                  Transcribing…
+                </span>
+              ) : isSpeaking ? (
                 <span className="flex items-center gap-1 text-emerald-500 font-medium">
                   <Volume2 className="h-3.5 w-3.5 animate-pulse" />
                   Tutor speaking (speak to interrupt)
@@ -567,8 +925,15 @@ export function VoiceTutorPanel({
                   <Loader2 className="h-3 w-3 animate-spin" />
                   Thinking…
                 </span>
+              ) : vadSpeechDetected ? (
+                <span className="flex items-center gap-1 text-amber-500 font-medium">
+                  <AudioWaveform className="h-3.5 w-3.5 animate-pulse" />
+                  Hearing you… (pause to send)
+                </span>
               ) : isListening ? (
-                <span className="text-emerald-500 font-medium">Listening…</span>
+                <span className="text-emerald-500 font-medium">
+                  Listening{activeHandsFreeEngine === "whisper_vad" ? " (Whisper VAD)" : ""}…
+                </span>
               ) : (
                 <span>Ready · barge-in enabled</span>
               )}
@@ -598,7 +963,7 @@ export function VoiceTutorPanel({
                   ? "Ready to connect full-duplex WebRTC + DataChannel to your Self-Hosted Local GPU Peer."
                   : realtimeVoiceConfigured
                     ? "Low-latency full-duplex speech-to-speech via OpenAI Realtime WebRTC (BYOC key or Credits)."
-                    : "Add a BYOC OpenAI key or Self-Hosted WebRTC Peer URL in Settings → Voice, or use Hands-Free Mode (works with all LLMs)."}
+                    : "WebRTC Duplex requires a BYOC OpenAI key, server OPENAI_API_KEY, or Self-Hosted WebRTC Peer URL in Settings → Voice. Hands-Free Mode works immediately with Synapse Credits + Whisper!"}
               </p>
             )}
 

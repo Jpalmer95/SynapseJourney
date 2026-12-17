@@ -152,6 +152,8 @@ export interface OpenRouterCatalogModel {
   contextLength: number | null;
   promptUsdPer1M: number;
   completionUsdPer1M: number;
+  supportsReasoning?: boolean;
+  reasoningMandatory?: boolean;
 }
 
 const MIN_PROFIT_MARKUP_FLOOR = 1.35;
@@ -200,12 +202,15 @@ export async function getOpenRouterModelCatalog(options?: { forceRefresh?: boole
       const completionPerTok = Number(m?.pricing?.completion);
       const promptUsdPer1M = Number.isFinite(promptPerTok) && promptPerTok >= 0 ? promptPerTok * 1_000_000 : 0;
       const completionUsdPer1M = Number.isFinite(completionPerTok) && completionPerTok >= 0 ? completionPerTok * 1_000_000 : 0;
+      const supportedParams: string[] = Array.isArray(m?.supported_parameters) ? m.supported_parameters : [];
       const item: OpenRouterCatalogModel = {
         id,
         name: typeof m?.name === "string" && m.name.trim() ? m.name.trim() : id,
         contextLength: typeof m?.context_length === "number" ? m.context_length : null,
         promptUsdPer1M: Number(promptUsdPer1M.toFixed(4)),
         completionUsdPer1M: Number(completionUsdPer1M.toFixed(4)),
+        supportsReasoning: supportedParams.includes("reasoning") || Boolean(m?.reasoning),
+        reasoningMandatory: Boolean(m?.reasoning?.mandatory),
       };
       models.push(item);
       byId.set(id, item);
@@ -377,11 +382,12 @@ export function getMaxSingleCallRawUsd(): number {
 }
 
 export function getEnvDefaultCreditModels(): Required<PlatformCreditModelOverrides> {
-  const tutorBalanced = process.env.OPENROUTER_MODEL_TUTOR || "google/gemini-2.5-flash";
+  // All default slugs verified live on OpenRouter (google/gemini-2.5-flash & gemini-2.5-pro were retired -> 404)
+  const tutorBalanced = process.env.OPENROUTER_MODEL_TUTOR || "google/gemini-3.1-flash-lite";
   return {
     technical_course: process.env.OPENROUTER_MODEL_TECHNICAL_COURSE || "google/gemini-4-neon",
-    technical_fallback: process.env.OPENROUTER_MODEL_TECHNICAL_FALLBACK || "google/gemini-2.5-pro",
-    general_course: process.env.OPENROUTER_MODEL_GENERAL_COURSE || "google/gemini-2.5-flash",
+    technical_fallback: process.env.OPENROUTER_MODEL_TECHNICAL_FALLBACK || "google/gemini-4-hydrogen",
+    general_course: process.env.OPENROUTER_MODEL_GENERAL_COURSE || "google/gemini-3.1-flash-lite",
     general_fallback: process.env.OPENROUTER_MODEL_GENERAL_FALLBACK || "google/gemini-3.8-flash",
     tutor_balanced: tutorBalanced,
     tutor_socratic: process.env.OPENROUTER_MODEL_TUTOR_SOCRATIC || tutorBalanced,
@@ -389,12 +395,12 @@ export function getEnvDefaultCreditModels(): Required<PlatformCreditModelOverrid
     tutor_direct: process.env.OPENROUTER_MODEL_TUTOR_DIRECT || tutorBalanced,
     tutor_economy: process.env.OPENROUTER_MODEL_TUTOR_ECONOMY || "google/gemini-2.5-flash-lite",
     tutor_frontier: process.env.OPENROUTER_MODEL_TUTOR_FRONTIER || "google/gemini-4-neon",
-    code_translate: process.env.OPENROUTER_MODEL_CODE_TRANSLATE || "google/gemini-2.5-flash",
+    code_translate: process.env.OPENROUTER_MODEL_CODE_TRANSLATE || "google/gemini-3.1-flash-lite",
     code_fallback: process.env.OPENROUTER_MODEL_CODE_FALLBACK || "google/gemini-4-neon",
     quiz_distill: process.env.OPENROUTER_MODEL_QUIZ_DISTILL || "google/gemini-2.5-flash-lite",
     tts_economy: process.env.SYNAPSE_TTS_ECONOMY_MODEL || "hexgrad/Kokoro-82M",
     tts_expressive: process.env.SYNAPSE_TTS_EXPRESSIVE_MODEL || "gpt-4o-mini-tts",
-    voice_realtime: process.env.SYNAPSE_VOICE_REALTIME_MODEL || "gemini-2.5-flash-native-audio-preview",
+    voice_realtime: process.env.SYNAPSE_VOICE_REALTIME_MODEL || "gpt-4o-mini-realtime-preview",
   };
 }
 
@@ -444,49 +450,61 @@ export function resolveModeModelSpec(
   };
 
   switch (mode) {
-    case "technical_course":
+    case "technical_course": {
+      const useEconomy = tier === "economy";
       return applyCachedLiveRates({
         mode,
         label: "Technical / STEM Course Authoring",
-        primaryModel: techPrimary.model,
-        fallbackModel: techFallback.model,
+        primaryModel: useEconomy ? generalPrimary.model : techPrimary.model,
+        fallbackModel: useEconomy ? generalFallback.model : techFallback.model,
         maxTokensCap: 8192,
-        estInputUsdPer1M: 3.25,
-        estOutputUsdPer1M: 16.0,
+        estInputUsdPer1M: useEconomy ? 0.3 : 3.25,
+        estOutputUsdPer1M: useEconomy ? 1.8 : 16.0,
         description: "Frontier math, physics, LaTeX derivations, and scientific code accuracy.",
-        isCustomOverride: techPrimary.overridden,
+        isCustomOverride: useEconomy ? generalPrimary.overridden : techPrimary.overridden,
       });
-    case "general_course":
+    }
+    case "general_course": {
+      const chosen =
+        tier === "economy" ? tutorEconomy : tier === "frontier" ? techPrimary : generalPrimary;
+      const fallback =
+        tier === "economy" ? generalPrimary.model : tier === "frontier" ? techFallback.model : generalFallback.model;
       return applyCachedLiveRates({
         mode,
         label: "General & Survey Course Authoring",
-        primaryModel: tier === "frontier" ? techPrimary.model : generalPrimary.model,
-        fallbackModel: generalFallback.model,
+        primaryModel: chosen.model,
+        fallbackModel: fallback,
         maxTokensCap: 6144,
-        estInputUsdPer1M: tier === "frontier" ? 3.25 : 0.4,
-        estOutputUsdPer1M: tier === "frontier" ? 16.0 : 2.75,
+        estInputUsdPer1M: tier === "economy" ? 0.15 : tier === "frontier" ? 3.25 : 0.3,
+        estOutputUsdPer1M: tier === "economy" ? 0.5 : tier === "frontier" ? 16.0 : 1.8,
         description: "Fast, structured curriculum synthesis with verified open resources.",
-        isCustomOverride: tier === "frontier" ? techPrimary.overridden : generalPrimary.overridden,
+        isCustomOverride: chosen.overridden,
       });
-    case "code_translate":
+    }
+    case "code_translate": {
+      const chosen =
+        tier === "economy" ? tutorEconomy : tier === "frontier" ? tutorFrontier : codePrimary;
+      const fallback =
+        tier === "economy" ? codePrimary.model : tier === "frontier" ? techFallback.model : codeFallback.model;
       return applyCachedLiveRates({
         mode,
         label: "Scientific Code Translation (Python ↔ MATLAB / Mathematica)",
-        primaryModel: tier === "frontier" ? tutorFrontier.model : codePrimary.model,
-        fallbackModel: codeFallback.model,
+        primaryModel: chosen.model,
+        fallbackModel: fallback,
         maxTokensCap: 3200,
-        estInputUsdPer1M: tier === "frontier" ? 3.25 : 0.4,
-        estOutputUsdPer1M: tier === "frontier" ? 16.0 : 2.75,
+        estInputUsdPer1M: tier === "economy" ? 0.15 : tier === "frontier" ? 3.25 : 0.3,
+        estOutputUsdPer1M: tier === "economy" ? 0.5 : tier === "frontier" ? 16.0 : 1.8,
         description: "Idiomatic scientific code conversion preserving units, boundary conditions, and plotting.",
-        isCustomOverride: tier === "frontier" ? tutorFrontier.overridden : codePrimary.overridden,
+        isCustomOverride: chosen.overridden,
       });
+    }
     case "quiz_distill":
       return applyCachedLiveRates({
         mode,
         label: "Quizzes & 3D Map Distillation",
         primaryModel: quizPrimary.model,
         fallbackModel: generalPrimary.model,
-        maxTokensCap: 1600,
+        maxTokensCap: 3200,
         estInputUsdPer1M: 0.15,
         estOutputUsdPer1M: 0.5,
         description: "Ultra-low-cost active recall generation and knowledge ledger extraction.",
@@ -519,8 +537,9 @@ export function resolveModeModelSpec(
               ? { model: modeOverride, overridden: true }
               : tutorBalanced;
 
-      const inRate = tier === "economy" ? 0.15 : tier === "frontier" ? 3.25 : 0.4;
-      const outRate = tier === "economy" ? 0.5 : tier === "frontier" ? 16.0 : 2.75;
+      const inRate = tier === "economy" ? 0.15 : tier === "frontier" ? 3.25 : 0.3;
+      const outRate = tier === "economy" ? 0.5 : tier === "frontier" ? 16.0 : 1.8;
+      const fallback = chosen.model === tutorBalanced.model ? tutorEconomy.model : tutorBalanced.model;
       return applyCachedLiveRates({
         mode,
         label:
@@ -530,8 +549,8 @@ export function resolveModeModelSpec(
             ? "Feynman Teach-Back Student"
             : "Direct Q&A Tutor",
         primaryModel: chosen.model,
-        fallbackModel: tutorBalanced.model,
-        maxTokensCap: 1400,
+        fallbackModel: fallback,
+        maxTokensCap: 1600,
         estInputUsdPer1M: inRate,
         estOutputUsdPer1M: outRate,
         description: "Low-latency interactive tutoring with Socratic questioning or Feynman gap detection.",
@@ -644,31 +663,33 @@ export function getPublicModeRoutingTable(tier: CreditTierPreference = "balanced
   });
 }
 
+/** Reject empty strings and template placeholder keys (e.g. "placeholder", "sk-dummy", "your-key"). */
+export function isConfiguredSecret(raw?: string | null): boolean {
+  const v = raw?.trim() || "";
+  if (v.length < 6) return false;
+  return !/^(placeholder|dummy|changeme|your[_-]?key|sk-dummy|replace[_-]?me|test[_-]?key|todo|none|null|undefined)(?:$|[_\-\s:])/i.test(v);
+}
+
 export function isCreditsInferenceConfigured(): boolean {
-  return Boolean(process.env.OPENROUTER_CREDITS_API_KEY?.trim());
+  return isConfiguredSecret(process.env.OPENROUTER_CREDITS_API_KEY);
 }
 
 export function isCreditsTtsEconomyConfigured(): boolean {
-  return Boolean(
-    process.env.DEEPINFRA_API_KEY?.trim() ||
-    process.env.SYNAPSE_TTS_API_KEY?.trim(),
-  );
+  return isConfiguredSecret(process.env.DEEPINFRA_API_KEY) || isConfiguredSecret(process.env.SYNAPSE_TTS_API_KEY);
 }
 
 export function isCreditsTtsExpressiveConfigured(): boolean {
-  const key = process.env.OPENAI_API_KEY?.trim() || process.env.AI_INTEGRATIONS_OPENAI_API_KEY?.trim() || "";
-  const hasRealOpenAi = Boolean(key && !/^(placeholder|dummy|changeme|your[_-]?key|sk-dummy)/i.test(key));
-  return Boolean(process.env.INWORLD_API_KEY?.trim() || hasRealOpenAi);
+  return (
+    isConfiguredSecret(process.env.INWORLD_API_KEY) ||
+    isConfiguredSecret(process.env.OPENAI_API_KEY) ||
+    isConfiguredSecret(process.env.AI_INTEGRATIONS_OPENAI_API_KEY)
+  );
 }
 
 export function isCreditsRealtimeVoiceConfigured(): boolean {
-  const openAiKey = process.env.OPENAI_API_KEY?.trim() || "";
-  const hasRealOpenAi = Boolean(openAiKey && !/^(placeholder|dummy|changeme|your[_-]?key|sk-dummy)/i.test(openAiKey));
-  return Boolean(
-    process.env.GEMINI_REALTIME_API_KEY?.trim() ||
-    process.env.GEMINI_API_KEY?.trim() ||
-    hasRealOpenAi,
-  );
+  // Full-duplex WebRTC session minting currently uses OpenAI Realtime WebRTC (or user BYOC WebRTC peer).
+  // Only advertise platform Credits WebRTC when a real OPENAI_API_KEY is configured.
+  return isConfiguredSecret(process.env.OPENAI_API_KEY);
 }
 
 export interface AudioTtsRateSpec {
@@ -802,12 +823,12 @@ export function getPublicMultimodalRoutingTable() {
       mode: "voice_realtime" as CreditInferenceMode,
       label: "Full-Duplex Live Voice Tutor",
       model: runtimeConfigCache.modelOverrides?.voice_realtime?.trim() || getEnvDefaultCreditModels().voice_realtime,
-      provider: process.env.GEMINI_REALTIME_API_KEY?.trim() || process.env.GEMINI_API_KEY?.trim() ? "gemini_live" : "openai_realtime",
+      provider: "openai_realtime",
       configured: isCreditsRealtimeVoiceConfigured(),
       unitLabel: "minute",
       estTypicalCallUsd: Number((realtimeMin.retailCostMicros / MICROS_PER_USD).toFixed(4)),
       estHourlyUsd: Number(((realtimeMin.retailCostMicros * 60) / MICROS_PER_USD).toFixed(2)),
-      description: "Low-latency interactive WebRTC voice tutoring with natural barge-in.",
+      description: "Low-latency interactive WebRTC voice tutoring with natural barge-in (requires server OPENAI_API_KEY or BYOC key/peer).",
     },
   ];
 }
@@ -1173,7 +1194,7 @@ async function callOpenRouterPlatform(
   model: string,
   messages: { role: string; content: string }[],
   options: { temperature?: number; maxTokens: number; responseFormat?: "text" | "json" },
-): Promise<{ content: string; modelUsed: string; promptTokens: number; completionTokens: number; upstreamCostUsd: number | null }> {
+): Promise<{ content: string; modelUsed: string; promptTokens: number; completionTokens: number; upstreamCostUsd: number | null; finishReason: string | null }> {
   const body: Record<string, unknown> = {
     model,
     messages,
@@ -1183,6 +1204,16 @@ async function callOpenRouterPlatform(
   };
   if (options.responseFormat === "json") {
     body.response_format = { type: "json_object" };
+    // Prevent mandatory/default reasoning models (e.g. Gemini 3.8 Flash / Gemini 4 Neon / DeepSeek V4)
+    // from burning most of max_tokens on internal thinking and truncating structured JSON mid-string.
+    const cached = getCachedOpenRouterPricing(model);
+    const likelyReasoning =
+      cached?.supportsReasoning ||
+      cached?.reasoningMandatory ||
+      /gemini-(3\.[5-9]|4-)|deepseek-v4|gpt-5/i.test(model);
+    if (likelyReasoning) {
+      body.reasoning = { effort: "low" };
+    }
   }
 
   const resp = await fetch("https://openrouter.ai/api/v1/chat/completions", {
@@ -1198,14 +1229,24 @@ async function callOpenRouterPlatform(
   });
 
   if (!resp.ok) {
-    const errText = (await resp.text().catch(() => "")).slice(0, 400);
+    const errText = (await resp.text().catch(() => "")).slice(0, 500);
+    if (resp.status === 402 || /openrouter_credits|requires more credits/i.test(errText)) {
+      const err: any = new Error(
+        `PLATFORM_CREDITS_UPSTREAM_EXHAUSTED: Platform OpenRouter credit balance is depleted (${errText.slice(0, 220)}). Top up OpenRouter credits on the platform account or connect a BYOC/BYOS provider in Settings.`,
+      );
+      err.status = 402;
+      err.isUpstreamCreditsExhausted = true;
+      throw err;
+    }
     const err: any = new Error(`OpenRouter error (${resp.status}): ${errText}`);
     err.status = resp.status;
     throw err;
   }
 
   const data: any = await resp.json();
-  const content = String(data?.choices?.[0]?.message?.content || "");
+  const choice = data?.choices?.[0];
+  const content = String(choice?.message?.content || "");
+  const finishReason = typeof choice?.finish_reason === "string" ? choice.finish_reason : null;
   const usage = data?.usage || {};
   const promptTokens = Number(usage.prompt_tokens || estimatePromptTokens(messages));
   const completionTokens = Number(usage.completion_tokens || Math.ceil(content.length / 4));
@@ -1213,7 +1254,13 @@ async function callOpenRouterPlatform(
     typeof usage.cost === "number" && Number.isFinite(usage.cost) ? usage.cost : null;
   const modelUsed = String(data?.model || model);
 
-  return { content, modelUsed, promptTokens, completionTokens, upstreamCostUsd };
+  if (finishReason === "length" && options.responseFormat === "json") {
+    console.warn(
+      `[Credits Router] Model ${modelUsed} hit max_tokens (${options.maxTokens}) while emitting JSON (completion_tokens=${completionTokens}, content_len=${content.length}).`,
+    );
+  }
+
+  return { content, modelUsed, promptTokens, completionTokens, upstreamCostUsd, finishReason };
 }
 
 export async function executeCreditBackedChat(params: {
@@ -1268,6 +1315,7 @@ export async function executeCreditBackedChat(params: {
     promptTokens: number;
     completionTokens: number;
     upstreamCostUsd: number | null;
+    finishReason: string | null;
   };
   try {
     try {
@@ -1277,12 +1325,15 @@ export async function executeCreditBackedChat(params: {
         responseFormat: params.options?.responseFormat,
       });
     } catch (primaryErr: any) {
-      // Automatic fallback if primary slug is unavailable/404/503 on OpenRouter
+      // Automatic fallback if primary slug is unavailable/404/400-invalid-model/502/503/429 on OpenRouter
       const status = primaryErr?.status;
+      const isInvalidModel400 =
+        status === 400 && /not a valid model|no endpoints found|model/i.test(String(primaryErr?.message || ""));
       if (
+        !primaryErr?.isUpstreamCreditsExhausted &&
         spec.fallbackModel &&
         spec.fallbackModel !== spec.primaryModel &&
-        (status === 404 || status === 502 || status === 503 || status === 429)
+        (status === 404 || status === 502 || status === 503 || status === 429 || isInvalidModel400)
       ) {
         console.warn(
           `[Credits Router] Primary model ${spec.primaryModel} returned HTTP ${status}; falling back to ${spec.fallbackModel}`,

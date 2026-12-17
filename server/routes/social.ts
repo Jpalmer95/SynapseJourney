@@ -318,15 +318,30 @@ Return ONLY valid JSON.`;
             },
             { role: "user", content: prompt },
           ],
-          userConfig
+          userConfig,
+          {
+            responseFormat: "json",
+            maxTokens: 3072,
+            creditMode: "general_course",
+            creditDescription: `Open Science peer review: ${idea.title.slice(0, 60)}`,
+          },
         );
         rawReview = aiResult.content;
       } catch (err: any) {
-        if (err?.message?.includes("BYOC_REQUIRED")) {
+        const msg = err?.message || String(err);
+        if (msg.includes("INSUFFICIENT_CREDITS") || msg.includes("BYOC_REQUIRED")) {
           return res.status(402).json({
-            error: "BYOC_REQUIRED",
-            message: "Connect your own AI key in Settings to run AI Peer Review on hypotheses.",
+            error: msg.includes("INSUFFICIENT_CREDITS") ? "INSUFFICIENT_CREDITS" : "BYOC_REQUIRED",
+            message: msg.includes("INSUFFICIENT_CREDITS")
+              ? msg
+              : "Top up Synapse Prepaid Credits or connect your own AI key in Settings to run AI Peer Review on hypotheses.",
           });
+        }
+        if (msg.includes("CREDITS_RATE_LIMITED")) {
+          return res.status(429).json({ error: "CREDITS_RATE_LIMITED", message: msg });
+        }
+        if (msg.includes("PLATFORM_CREDITS_UPSTREAM_EXHAUSTED")) {
+          return res.status(503).json({ error: "PLATFORM_CREDITS_UPSTREAM_EXHAUSTED", message: msg });
         }
         throw err;
       }

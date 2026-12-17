@@ -871,7 +871,9 @@ Respond with ONLY a JSON object:
       const aiRes = await generateByokOrPool([{ role: "user", content: prompt }], input.userConfig, {
         responseFormat: "json",
         temperature: 0.6,
-        maxTokens: 2048,
+        maxTokens: 4096,
+        creditMode: "general_course",
+        creditDescription: `Mastery roadmap: ${targetGoal.slice(0, 65)}`,
       });
       const raw = aiRes.content || "{}";
       const fenceMatch = raw.match(/```(?:json)?\s*([\s\S]*?)```/);

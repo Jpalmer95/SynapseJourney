@@ -19,21 +19,37 @@ import {
   estimatePromptTokens,
   getCreditsMarkupMultiplier,
   getMaxSingleCallRawUsd,
+  isConfiguredSecret,
+  getEnvDefaultCreditModels,
 } from "../server/credits-router";
 import { inferDomainVolatility, isTechnicalStemSubject, CURRENT_GENERATOR_VERSION } from "../shared/provenance";
 
-// 1. Mode-Router defaults: technical course uses Gemini Neon by default
+// 1. Mode-Router defaults: technical course uses Gemini Neon by default; economy tier respected across modes
 const techSpec = resolveModeModelSpec("technical_course", "balanced");
 assert.ok(techSpec.primaryModel.includes("gemini"), `expected Gemini model for technical_course, got ${techSpec.primaryModel}`);
 assert.ok(techSpec.maxTokensCap <= 8192, "maxTokensCap bounded");
+
+const envDefaults = getEnvDefaultCreditModels();
+assert.ok(!envDefaults.general_course.includes("gemini-2.5-flash"), "retired google/gemini-2.5-flash not used for general_course");
+assert.ok(!envDefaults.technical_fallback.includes("gemini-2.5-pro"), "retired google/gemini-2.5-pro not used for technical_fallback");
+
+const genEcon = resolveModeModelSpec("general_course", "economy");
+const genBalanced = resolveModeModelSpec("general_course", "balanced");
+assert.notEqual(genEcon.primaryModel, genBalanced.primaryModel, "economy vs balanced general_course models differ");
 
 const tutorEcon = resolveModeModelSpec("tutor_socratic", "economy");
 const tutorFrontier = resolveModeModelSpec("tutor_socratic", "frontier");
 const tutorFeynman = resolveModeModelSpec("tutor_feynman", "balanced");
 assert.notEqual(tutorEcon.primaryModel, tutorFrontier.primaryModel, "economy vs frontier tutor models differ");
+assert.notEqual(tutorFeynman.primaryModel, tutorFeynman.fallbackModel, "balanced tutor has distinct fallback model");
 assert.equal(tutorFeynman.mode, "tutor_feynman", "feynman mode spec resolves cleanly");
 assert.ok(getCreditsMarkupMultiplier() >= 1.35, "markup hard profit floor >= 1.35x");
 assert.ok(getMaxSingleCallRawUsd() >= 0.05 && getMaxSingleCallRawUsd() <= 5.0, "single-call circuit breaker bounded");
+
+// Placeholder secret rejection guard
+assert.equal(isConfiguredSecret("placeholder"), false, "placeholder secret rejected");
+assert.equal(isConfiguredSecret("sk-dummy-123"), false, "dummy secret rejected");
+assert.equal(isConfiguredSecret("sk-or-v1-real-looking-key"), true, "real key accepted");
 
 // 2. Cost accounting invariants (zero-loss markup & non-negative integer micros)
 const estTokens = estimatePromptTokens([{ role: "user", content: "Explain Maxwell's equations in birefringent waveguides." }]);

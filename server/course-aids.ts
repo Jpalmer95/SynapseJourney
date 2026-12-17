@@ -697,7 +697,7 @@ Respond with ONLY a valid JSON object:
   const aiRes = await generateByokOrPool([{ role: "user", content: prompt }], userConfig, {
     responseFormat: "json",
     temperature: 0.4,
-    maxTokens: 2800,
+    maxTokens: 4096,
     creditMode,
     creditDescription: `First Principles sheet: ${topic.title.slice(0, 65)}`,
   });

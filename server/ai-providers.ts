@@ -1318,7 +1318,13 @@ export async function generateByokOrPool(
 
   // Priority 2 (Optional): Learner's Prepaid Credits Wallet via OpenRouter Mode-Router
   if (config.userId) {
-    const { hasUsableCreditBalance, executeCreditBackedChat } = await import("./credits-router");
+    const {
+      isCreditsInferenceConfigured,
+      hasUsableCreditBalance,
+      getUserCreditSummary,
+      executeCreditBackedChat,
+      MICROS_PER_USD,
+    } = await import("./credits-router");
     if (await hasUsableCreditBalance(config.userId)) {
       const res = await executeCreditBackedChat({
         userId: config.userId,
@@ -1333,6 +1339,15 @@ export async function generateByokOrPool(
         provider: "synapse_credits",
         modelUsed: res.modelUsed,
       };
+    }
+    if (preferCredits) {
+      if (!isCreditsInferenceConfigured()) {
+        throw new Error("CREDITS_NOT_CONFIGURED: Platform Prepaid Credits inference is not configured on this server yet.");
+      }
+      const summary = await getUserCreditSummary(config.userId);
+      throw new Error(
+        `INSUFFICIENT_CREDITS: Your Prepaid Credits balance is $${(summary.balanceMicros / MICROS_PER_USD).toFixed(4)}. Top up in Settings or switch to a BYOC/BYOS provider.`,
+      );
     }
   }
 
@@ -1389,16 +1404,16 @@ export interface DiscoveredModelOption {
 
 const CURATED_PROVIDER_MODELS: Record<string, DiscoveredModelOption[]> = {
   openrouter: [
-    { id: "google/gemini-2.5-flash", label: "Gemini 2.5 Flash", detail: "Fast & affordable general default" },
-    { id: "google/gemini-2.5-pro", label: "Gemini 2.5 Pro", detail: "Strong STEM & reasoning" },
+    { id: "google/gemini-3.1-flash-lite", label: "Gemini 3.1 Flash Lite", detail: "Fast & affordable general default" },
+    { id: "google/gemini-3.8-flash", label: "Gemini 3.8 Flash", detail: "Strong reasoning Flash" },
+    { id: "google/gemini-4-hydrogen", label: "Gemini 4 Hydrogen", detail: "High-value STEM & coding" },
+    { id: "google/gemini-4-neon", label: "Gemini 4 Neon", detail: "Frontier STEM & curriculum authoring" },
     { id: "google/gemini-2.5-flash-lite", label: "Gemini 2.5 Flash Lite", detail: "Ultra-low cost" },
-    { id: "anthropic/claude-sonnet-4", label: "Claude Sonnet 4", detail: "High-precision writing & coding" },
-    { id: "anthropic/claude-3.5-sonnet", label: "Claude 3.5 Sonnet", detail: "Proven balanced model" },
+    { id: "deepseek/deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash", detail: "High value open-weights" },
+    { id: "anthropic/claude-haiku-5.5", label: "Claude Haiku 5.5", detail: "Fast precision writing & coding" },
+    { id: "anthropic/claude-sonnet-5.5", label: "Claude Sonnet 5.5", detail: "High-precision writing & coding" },
     { id: "openai/gpt-4o-mini", label: "GPT-4o Mini", detail: "Low cost, reliable JSON" },
-    { id: "openai/gpt-4.1", label: "GPT-4.1", detail: "Strong instruction following" },
-    { id: "deepseek/deepseek-chat-v3-0324", label: "DeepSeek V3", detail: "High value open-weights" },
-    { id: "x-ai/grok-3-mini", label: "Grok 3 Mini", detail: "Fast reasoning" },
-    { id: "qwen/qwen3-235b-a22b", label: "Qwen 3 235B", detail: "Strong open-weight STEM" },
+    { id: "openai/gpt-4.1-mini", label: "GPT-4.1 Mini", detail: "Strong instruction following" },
   ],
   xai: [
     { id: "grok-3-mini", label: "Grok 3 Mini", detail: "Fast reasoning default" },

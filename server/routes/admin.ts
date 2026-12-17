@@ -10,6 +10,7 @@ import {
   generateLessonContent,
   generateBatchLessonContent,
 } from "./ai";
+import { hasByokOrCredits, providerConfigFromProfile } from "../ai-providers";
 import { SEED_LESSON_CONTENT } from "../seed-lesson-content";
 import {
   DEFAULT_CATEGORIES,
@@ -45,6 +46,8 @@ const bulkRegenState: {
 async function runBulkOutlineRegeneration(triggeredByUserId: string): Promise<void> {
   const allTopics = await storage.getTopics();
   const topics = allTopics;
+  const adminProfile = await storage.getUserProfile(triggeredByUserId);
+  const adminConfig = providerConfigFromProfile(adminProfile);
 
   bulkRegenState.total = topics.length;
   console.log(`[BulkRegen] Starting bulk outline regeneration for ${topics.length} topics`);
@@ -56,10 +59,18 @@ async function runBulkOutlineRegeneration(triggeredByUserId: string): Promise<vo
       await storage.deleteLessonUnitsByTopicId(topic.id);
 
       console.log(`[BulkRegen] Generating new outline for "${topic.title}"`);
-      const newUnits = await generateLessonOutline(topic.id, topic.title, topic.description);
+      const newUnits = await generateLessonOutline(topic.id, topic.title, topic.description, {
+        createdByUserId: triggeredByUserId,
+        userConfig: adminConfig,
+      });
 
       console.log(`[BulkRegen] "${topic.title}": ${newUnits.length} units created — starting batch pre-generation`);
-      await batchPregenerateUnits(newUnits, { title: topic.title, description: topic.description }, triggeredByUserId);
+      await batchPregenerateUnits(
+        newUnits,
+        { title: topic.title, description: topic.description },
+        triggeredByUserId,
+        { allowCredits: true },
+      );
       console.log(`[BulkRegen] "${topic.title}": batch pre-generation complete`);
 
       bulkRegenState.completed++;
@@ -178,12 +189,20 @@ export function registerAdminRoutes(app: Express) {
       const isNextGen = unit.difficulty === "nextgen";
       const adminCategory = topic.categoryId ? await storage.getCategoryById(topic.categoryId) : null;
       const adminCategoryName = adminCategory?.name;
+      const adminProfile = await storage.getUserProfile(req.user.claims.sub);
+      const adminConfig = providerConfigFromProfile(adminProfile);
+      if (!(await hasByokOrCredits(adminConfig))) {
+        return res.status(402).json({
+          error: "BYOC_REQUIRED",
+          message: "Configure Synapse Prepaid Credits or a BYOC/BYOS provider in Settings to regenerate lesson content.",
+        });
+      }
 
       console.log(`[Admin] Generating new content for unit ${unitId} (${unit.difficulty} level)...`);
 
       const content = isNextGen
-        ? await generateNextGenContent(topic, unit, masteredTopics, adminCategoryName)
-        : await generateLessonContent(topic, unit, masteredTopics, adminCategoryName);
+        ? await generateNextGenContent(topic, unit, masteredTopics, adminCategoryName, adminConfig)
+        : await generateLessonContent(topic, unit, masteredTopics, adminCategoryName, undefined, adminConfig);
 
       const isContentPlaceholder = typeof content === "object" && content !== null &&
         "_isPlaceholder" in content && Boolean((content as Record<string, unknown>)._isPlaceholder);
@@ -212,9 +231,19 @@ export function registerAdminRoutes(app: Express) {
         unitId: updatedUnit.id,
         unitTitle: updatedUnit.title
       });
-    } catch (error) {
+    } catch (error: any) {
+      const msg = error?.message || String(error);
+      if (msg.includes("INSUFFICIENT_CREDITS") || msg.includes("BYOC_REQUIRED")) {
+        return res.status(402).json({ error: msg.includes("INSUFFICIENT_CREDITS") ? "INSUFFICIENT_CREDITS" : "BYOC_REQUIRED", message: msg });
+      }
+      if (msg.includes("CREDITS_RATE_LIMITED")) {
+        return res.status(429).json({ error: "CREDITS_RATE_LIMITED", message: msg });
+      }
+      if (msg.includes("PLATFORM_CREDITS_UPSTREAM_EXHAUSTED")) {
+        return res.status(503).json({ error: "PLATFORM_CREDITS_UPSTREAM_EXHAUSTED", message: msg });
+      }
       console.error("Error regenerating lesson content:", error);
-      res.status(500).json({ error: "Failed to regenerate lesson content" });
+      res.status(500).json({ error: msg || "Failed to regenerate lesson content" });
     }
   });
 
@@ -237,10 +266,23 @@ export function registerAdminRoutes(app: Express) {
         return res.status(404).json({ error: "Topic not found" });
       }
 
+      const adminUserId = req.user.claims.sub;
+      const adminProfile = await storage.getUserProfile(adminUserId);
+      const adminConfig = providerConfigFromProfile(adminProfile);
+      if (!(await hasByokOrCredits(adminConfig))) {
+        return res.status(402).json({
+          error: "BYOC_REQUIRED",
+          message: "Configure Synapse Prepaid Credits or a BYOC/BYOS provider in Settings to batch generate content.",
+        });
+      }
+
       let units = await storage.getLessonUnits(topicId);
 
       if (units.length === 0) {
-        units = await generateLessonOutline(topicId, topic.title, topic.description);
+        units = await generateLessonOutline(topicId, topic.title, topic.description, {
+          createdByUserId: adminUserId,
+          userConfig: adminConfig,
+        });
       }
 
       const forceRegenerate = req.body?.forceRegenerate === true;
@@ -267,7 +309,8 @@ export function registerAdminRoutes(app: Express) {
           difficulty: u.difficulty,
           outline: u.outline
         })),
-        []
+        [],
+        adminConfig,
       );
 
       let savedCount = 0;
@@ -282,15 +325,28 @@ export function registerAdminRoutes(app: Express) {
       console.log(`[Admin] Successfully batch generated content for ${savedCount}/${unitsToGenerate.length} units`);
 
       res.json({
-        success: true,
-        message: `Batch generated content for ${savedCount} units`,
+        success: savedCount > 0,
+        message:
+          savedCount > 0
+            ? `Batch generated content for ${savedCount}/${unitsToGenerate.length} units`
+            : `No units were generated (0/${unitsToGenerate.length}). Check your AI provider or Credits balance.`,
         generated: savedCount,
         total: units.length,
         attempted: unitsToGenerate.length
       });
-    } catch (error) {
+    } catch (error: any) {
+      const msg = error?.message || String(error);
+      if (msg.includes("INSUFFICIENT_CREDITS") || msg.includes("BYOC_REQUIRED")) {
+        return res.status(402).json({ error: msg.includes("INSUFFICIENT_CREDITS") ? "INSUFFICIENT_CREDITS" : "BYOC_REQUIRED", message: msg });
+      }
+      if (msg.includes("CREDITS_RATE_LIMITED")) {
+        return res.status(429).json({ error: "CREDITS_RATE_LIMITED", message: msg });
+      }
+      if (msg.includes("PLATFORM_CREDITS_UPSTREAM_EXHAUSTED")) {
+        return res.status(503).json({ error: "PLATFORM_CREDITS_UPSTREAM_EXHAUSTED", message: msg });
+      }
       console.error("Error batch generating lesson content:", error);
-      res.status(500).json({ error: "Failed to batch generate lesson content" });
+      res.status(500).json({ error: msg || "Failed to batch generate lesson content" });
     }
   });
 
@@ -490,8 +546,14 @@ export function registerAdminRoutes(app: Express) {
 
   // ============ ADMIN REGENERATE EMPTY LESSONS ============
 
-  app.post("/api/admin/regenerate-empty-lessons", async (req: Request, res: Response) => {
+  app.post("/api/admin/regenerate-empty-lessons", isAuthenticated, async (req: any, res: Response) => {
     try {
+      const isAdmin = await isAdminUser(req.user.claims.sub);
+      if (!isAdmin) {
+        return res.status(403).json({ error: "Only administrators can regenerate empty lessons" });
+      }
+      const adminProfile = await storage.getUserProfile(req.user.claims.sub);
+      const adminConfig = providerConfigFromProfile(adminProfile);
       console.log("[Admin] Starting empty lesson content regeneration...");
 
       const allUnits = await storage.getAllLessonUnitsWithContent();
@@ -549,7 +611,10 @@ export function registerAdminRoutes(app: Express) {
           const content = await generateLessonContent(
             { title: topic.title, description: topic.description },
             { title: unit.title, difficulty: unit.difficulty, outline: unit.outline },
-            []
+            [],
+            undefined,
+            undefined,
+            adminConfig,
           );
 
           if (!(content as any)._isPlaceholder) {

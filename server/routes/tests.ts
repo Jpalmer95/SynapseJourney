@@ -3,7 +3,13 @@ import type { Express, Response } from "express";
 import { z } from "zod";
 import { storage } from "../storage";
 import { isAuthenticated } from "../replit_integrations/auth";
-import { getUserChatProvider, validateUserChatCredentials, type ProviderConfig } from "../ai-providers";
+import {
+  getUserChatProvider,
+  validateUserChatCredentials,
+  providerConfigFromProfile,
+  type ProviderConfig,
+} from "../ai-providers";
+import { hasUsableCreditBalance, PrepaidCreditsProvider } from "../credits-router";
 import { getTestCategories, getDefaultTimeLimit, generatePracticeTestQuestions } from "./ai";
 
 // AI chat schema for discussing practice test questions
@@ -31,27 +37,27 @@ export function registerTestsRoutes(app: Express) {
       const { question, userAnswer, correctAnswer, explanation, userMessage, history } = parsed.data;
       const userId = req.user.claims.sub;
       
-      // Get user's AI provider preference for chat (user pays via their API keys)
+      // Get user's AI provider preference for chat (BYOC/BYOS or Synapse Prepaid Credits)
       const userProfile = await storage.getUserProfile(userId);
-      const providerConfig: ProviderConfig = {
-        provider: (userProfile?.preferredAiProvider as ProviderConfig["provider"]) || "gemini",
-        huggingFaceToken: userProfile?.huggingFaceToken || undefined,
-        ollamaUrl: userProfile?.ollamaUrl || undefined,
-        openRouterKey: userProfile?.openRouterKey || undefined,
-        preferredModel: userProfile?.preferredModel || undefined,
-      };
-      
-      // Validate user has configured their own chat provider credentials
+      const providerConfig: ProviderConfig = providerConfigFromProfile(userProfile);
+
+      const preferCredits = providerConfig.provider === "synapse_credits";
       const credentialCheck = validateUserChatCredentials(providerConfig);
-      if (!credentialCheck.valid) {
-        return res.status(402).json({ 
-          error: "CHAT_PROVIDER_REQUIRED",
-          message: "AI chat requires you to set up your own AI provider. Please configure your credentials in Settings.",
-          missingCredential: credentialCheck.missingCredential,
-          provider: credentialCheck.provider,
-        });
+
+      let useCreditsProvider: PrepaidCreditsProvider | null = null;
+      if (preferCredits || !credentialCheck.valid) {
+        if (await hasUsableCreditBalance(userId)) {
+          useCreditsProvider = new PrepaidCreditsProvider(userId, "tutor_direct", "Practice test review tutor");
+        } else if (!credentialCheck.valid) {
+          return res.status(402).json({
+            error: "CHAT_PROVIDER_REQUIRED",
+            message: "AI chat uses either your own free/BYOC AI provider in Settings or Synapse Prepaid Credits.",
+            missingCredential: credentialCheck.missingCredential,
+            provider: credentialCheck.provider,
+          });
+        }
       }
-      
+
       const systemPrompt = `You are a helpful tutor helping a student understand a practice test question they got wrong.
 
 Question: ${question}
@@ -67,12 +73,12 @@ Help the student understand why their answer was wrong and why the correct answe
         { role: "user" as const, content: userMessage }
       ];
 
-      // Use user's selected provider for chat (not course content provider)
-      const provider = getUserChatProvider(providerConfig);
+      // Use user's selected provider or Prepaid Credits
+      const provider = useCreditsProvider || getUserChatProvider(providerConfig);
       if (!provider) {
-        return res.status(402).json({ 
+        return res.status(402).json({
           error: "CHAT_PROVIDER_REQUIRED",
-          message: "AI chat requires you to set up your own AI provider.",
+          message: "AI chat requires your own AI provider or Synapse Prepaid Credits in Settings.",
         });
       }
       const content = await provider.chat(
@@ -80,7 +86,17 @@ Help the student understand why their answer was wrong and why the correct answe
         { maxTokens: 1024 }
       ) || "I couldn't generate a response. Please try again.";
       res.json({ response: content });
-    } catch (error) {
+    } catch (error: any) {
+      const msg = error?.message || String(error);
+      if (msg.includes("INSUFFICIENT_CREDITS")) {
+        return res.status(402).json({ error: "INSUFFICIENT_CREDITS", message: msg });
+      }
+      if (msg.includes("CREDITS_RATE_LIMITED")) {
+        return res.status(429).json({ error: "CREDITS_RATE_LIMITED", message: msg });
+      }
+      if (msg.includes("PLATFORM_CREDITS_UPSTREAM_EXHAUSTED")) {
+        return res.status(503).json({ error: "PLATFORM_CREDITS_UPSTREAM_EXHAUSTED", message: msg });
+      }
       console.error("Error in practice test chat:", error);
       res.status(500).json({ error: "Failed to get AI response" });
     }
@@ -134,8 +150,8 @@ Help the student understand why their answer was wrong and why the correct answe
         const updatedTest = await storage.getPracticeTest(practiceTest.id);
         res.json(updatedTest);
       } else {
-        // Generate questions with AI in the background
-        generatePracticeTestQuestions(practiceTest.id, testType, description).catch(console.error);
+        // Generate questions with AI in the background using the learner's BYOC or Synapse Credits
+        generatePracticeTestQuestions(practiceTest.id, testType, description, req.user.claims.sub).catch(console.error);
         res.json(practiceTest);
       }
     } catch (error) {

@@ -210,11 +210,17 @@ export const COURSE_LENGTH_RANGES: Record<CourseLength, { min: number; max: numb
   deep: { min: 16, max: 24 },
 };
 
-/** Strip markdown code fences (```json ... ```) that many models wrap around JSON output. */
+/** Strip markdown code fences (```json ... ```) and stray preamble/postscript around JSON output. */
 function stripCodeFences(text: string): string {
   const m = text.match(/```(?:json)?\s*([\s\S]*?)```/);
   if (m) return m[1].trim();
-  return text.trim();
+  const trimmed = text.trim();
+  const firstBrace = trimmed.indexOf("{");
+  const lastBrace = trimmed.lastIndexOf("}");
+  if (firstBrace >= 0 && lastBrace > firstBrace) {
+    return trimmed.slice(firstBrace, lastBrace + 1);
+  }
+  return trimmed;
 }
 
 // ── Fusion Planning ────────────────────────────────────────────────────────
@@ -349,28 +355,52 @@ export async function planCourseWithAI(
     const creditMode = isTechnicalStemSubject(`${topicTitle} ${topicDescription}`)
       ? "technical_course"
       : "general_course";
-    const result = await generateByokOrPool(
-      [{ role: "user", content: prompt }],
-      options.userConfig,
-      {
-        responseFormat: "json",
-        temperature: 0.7,
-        maxTokens: 2048,
-        creditMode,
-        creditDescription: `Course outline: ${topicTitle.slice(0, 80)}`,
+
+    const runPlanCall = async (planPrompt: string, maxTokens: number) => {
+      const result = await generateByokOrPool(
+        [{ role: "user", content: planPrompt }],
+        options.userConfig!,
+        {
+          responseFormat: "json",
+          temperature: 0.7,
+          maxTokens,
+          creditMode,
+          creditDescription: `Course outline: ${topicTitle.slice(0, 80)}`,
+        }
+      );
+      console.log(`[CoursePlanner] plan via ${result.source}/${result.provider}${result.modelUsed ? ` (${result.modelUsed})` : ""} for "${topicTitle}"`);
+      return result.content || "{}";
+    };
+
+    let parsed: any;
+    let lastParseErr: unknown = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const attemptPrompt =
+        attempt === 0
+          ? prompt
+          : `${prompt}\n\nIMPORTANT RETRY NOTE: Keep every unit outline concise (1 sentence) and keep copyableBrief under 180 words so the ENTIRE JSON object finishes cleanly without truncation.`;
+      content = await runPlanCall(attemptPrompt, 6144);
+      try {
+        const candidate = JSON.parse(stripCodeFences(content));
+        if (
+          candidate &&
+          Array.isArray(candidate.tiers) &&
+          candidate.tiers.length > 0 &&
+          Array.isArray(candidate.units) &&
+          candidate.units.length > 0
+        ) {
+          parsed = candidate;
+          break;
+        }
+        lastParseErr = new Error("Invalid plan: missing tiers or units");
+      } catch (parseErr) {
+        lastParseErr = parseErr;
+        console.warn(`[CoursePlan] Attempt ${attempt + 1} returned unparseable JSON for "${topicTitle}":`, parseErr);
       }
-    );
-    content = result.content || "{}";
-    console.log(`[CoursePlanner] plan via ${result.source}/${result.provider} for "${topicTitle}"`);
-
-    const parsed = JSON.parse(stripCodeFences(content));
-
-    // Validate the response has the required fields
-    if (!parsed.tiers || !Array.isArray(parsed.tiers) || parsed.tiers.length === 0) {
-      throw new Error("Invalid plan: missing tiers");
     }
-    if (!parsed.units || !Array.isArray(parsed.units) || parsed.units.length === 0) {
-      throw new Error("Invalid plan: missing units");
+
+    if (!parsed) {
+      throw lastParseErr instanceof Error ? lastParseErr : new Error("AI planner returned incomplete JSON");
     }
 
     // Build a tier-name → tier-index map for tagging units
@@ -478,11 +508,21 @@ export async function planCourseWithAI(
 
     return plan;
   } catch (error: any) {
-    if (error?.message?.includes("BYOC_REQUIRED")) {
+    const msg = error?.message || String(error);
+    if (
+      msg.includes("BYOC_REQUIRED") ||
+      msg.includes("INSUFFICIENT_CREDITS") ||
+      msg.includes("CREDITS_RATE_LIMITED") ||
+      msg.includes("CREDITS_NOT_CONFIGURED") ||
+      msg.includes("CREDITS_PRICE_GUARD") ||
+      msg.includes("PLATFORM_CREDITS_UPSTREAM_EXHAUSTED")
+    ) {
       throw error;
     }
-    console.warn(`[CoursePlan] AI planning failed for "${topicTitle}", falling back to heuristic:`, error);
-    return { ...legacyHeuristicPlan(topicTitle, topicDescription, learningIntent), archetype };
+    // Never silently replace a failed AI course plan with generic "Foundations I / Core Mechanics I" filler units:
+    // throw an explicit error so callers roll back any empty topic and surface the real issue to the learner.
+    console.error(`[CoursePlan] AI planning failed for "${topicTitle}":`, error);
+    throw new Error(`COURSE_PLAN_FAILED: Could not generate a custom course outline (${msg.slice(0, 220)}). Please try again.`);
   }
 }
 
@@ -631,7 +671,7 @@ export async function planFusionCourse(
     {
       responseFormat: "json",
       temperature: 0.8,
-      maxTokens: 4096,
+      maxTokens: 6144,
       creditMode: fusionCreditMode,
       creditDescription: `Cross-domain fusion: ${inputNames.slice(0, 3).join(" × ").slice(0, 80)}`,
     }

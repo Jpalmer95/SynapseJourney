@@ -20,6 +20,7 @@ import {
   estimateTtsCostMicros,
   executeMeteredCreditAction,
   getEnvDefaultCreditModels,
+  isConfiguredSecret,
   isCreditsRealtimeVoiceConfigured,
   isCreditsTtsEconomyConfigured,
   isCreditsTtsExpressiveConfigured,
@@ -644,7 +645,7 @@ export function registerVoiceRoutes(app: Express) {
           : "") ||
         "";
       const platformOpenAiKey = process.env.OPENAI_API_KEY?.trim() || "";
-      const hasPlatformOpenAi = Boolean(platformOpenAiKey && !/^(placeholder|dummy|changeme|your[_-]?key|sk-dummy)/i.test(platformOpenAiKey));
+      const hasPlatformOpenAi = isConfiguredSecret(platformOpenAiKey);
 
       const wantOpenAi = parsed.data.provider === "openai_realtime" || parsed.data.provider === "auto";
       if (wantOpenAi && (userOpenAiKey || hasPlatformOpenAi)) {
@@ -725,9 +726,8 @@ export function registerVoiceRoutes(app: Express) {
 
       return res.status(503).json({
         error: "REALTIME_WEBRTC_NOT_CONFIGURED",
-        message: isCreditsRealtimeVoiceConfigured()
-          ? "Realtime WebRTC voice requires OpenAI Realtime key or a self-hosted WebRTC Peer URL. Use Live Voice Call (Conversational Barge-In Mode) which works immediately with all Synapse LLM & voice engines!"
-          : "Full-Duplex WebRTC requires a BYOC OpenAI key, server OPENAI_API_KEY, or a self-hosted WebRTC Peer URL. Conversational Voice Mode with barge-in is available immediately below.",
+        message:
+          "Full-Duplex WebRTC requires a BYOC OpenAI API key, a server OPENAI_API_KEY, or a Self-Hosted WebRTC Peer URL in Settings → Voice. Switch to Hands-Free Mode (Whisper VAD), which works immediately with Synapse Credits and all LLMs!",
         fallbackMode: "conversational_barge_in",
         defaultRealtimeModel: getEnvDefaultCreditModels().voice_realtime,
       });
