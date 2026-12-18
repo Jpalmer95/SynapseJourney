@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
 import { RotateCcw, Info, Search, X, Focus, Expand, Flame, Maximize2, ChevronDown, ChevronUp, GitBranch, Compass } from "lucide-react";
 import { Link } from "wouter";
+import { courseUrl } from "@shared/urls";
 import ForceGraph3D from "react-force-graph-3d";
 import * as THREE from "three";
 import { AiChat } from "@/components/ai-chat";
@@ -969,7 +970,7 @@ export function KnowledgeGraph3D() {
             )}
 
             <div className="flex gap-2 pt-1">
-              <Link href={`/rabbit-hole?topic=${selectedNode.id}`} className="flex-1">
+              <Link href={courseUrl(selectedNode.id, selectedNode.title)} className="flex-1">
                 <Button size="sm" className="w-full text-white">Explore Topic</Button>
               </Link>
               {centeredNode && (
@@ -1191,7 +1192,7 @@ function MobileKnowledgeList({
               </div>
             </div>
           )}
-          <Link href={`/rabbit-hole?topic=${selected.id}`} className="block mt-3">
+          <Link href={courseUrl(selected.id, selected.title)} className="block mt-3">
             <Button size="sm" className="w-full text-white">
               Explore Topic
             </Button>

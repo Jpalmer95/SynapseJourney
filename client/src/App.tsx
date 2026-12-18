@@ -39,6 +39,8 @@ import { TTSMiniPlayer } from "@/components/tts-mini-player";
 import { HelmetProvider, Helmet } from "react-helmet-async";
 import { motion, AnimatePresence } from "framer-motion";
 import { useLocation } from "wouter";
+import { getRouteShellKey, isCoursePath } from "@shared/urls";
+import { recordRouteVisit } from "@/lib/navigation-history";
 
 function SessionCheckError({ onRetry, isRetrying }: { onRetry: () => void; isRetrying: boolean }) {
   return (
@@ -75,6 +77,10 @@ function RedirectHome() {
 function AppContent() {
   const [location] = useLocation();
   const { user, isLoading, isAuthenticated, isError, retry, isRetrying } = useAuth();
+
+  useEffect(() => {
+    recordRouteVisit(location, typeof window !== "undefined" ? window.location.search : "");
+  }, [location]);
 
   if (isLoading) {
     return (
@@ -122,10 +128,15 @@ function AppContent() {
         </Suspense>
       );
     }
-    if (location.startsWith("/rabbit-hole")) {
+    if (isCoursePath(location)) {
       return (
         <Suspense fallback={<div className="min-h-screen bg-background" />}>
-          <RabbitHolePage />
+          <Switch>
+            <Route path="/course/:courseParam/unit/:unitParam" component={RabbitHolePage} />
+            <Route path="/course/:courseParam" component={RabbitHolePage} />
+            <Route path="/rabbit-hole" component={RabbitHolePage} />
+            <Route component={RabbitHolePage} />
+          </Switch>
         </Suspense>
       );
     }
@@ -148,7 +159,8 @@ function AppContent() {
     }
 
     // Any other protected deep link: sign in first, then continue where they were headed.
-    return <AuthPage nextPath={location} />;
+    const fullNextPath = `${location}${window.location.search || ""}`;
+    return <AuthPage nextPath={fullNextPath} />;
   }
 
   return (
@@ -159,7 +171,7 @@ function AppContent() {
       </Helmet>
       <AnimatePresence mode="wait">
         <motion.div
-          key={location}
+          key={getRouteShellKey(location)}
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: -10 }}
@@ -185,6 +197,8 @@ function AppContent() {
       <Route path="/pathway/:id" component={PathwayDetailPage} />
       <Route path="/achievements" component={AchievementsPage} />
       <Route path="/explore" component={ExplorePage} />
+      <Route path="/course/:courseParam/unit/:unitParam" component={RabbitHolePage} />
+      <Route path="/course/:courseParam" component={RabbitHolePage} />
       <Route path="/rabbit-hole" component={RabbitHolePage} />
       <Route path="/collection" component={CollectionPage} />
       <Route path="/open-science/bottlenecks/:id" component={OpenSciencePage} />

@@ -75,6 +75,10 @@ export function registerWellKnownRoutes(app: Express) {
         hypotheses: `${BASE}/api/open-science`,
         providers: `${BASE}/api/auth/providers`,
       },
+      web: {
+        course: `${BASE}/course/{topicId}-{slug}`,
+        unit: `${BASE}/course/{topicId}-{slug}/unit/{unitId}`,
+      },
       skill: {
         name: "synapse-learn",
         repo: "https://github.com/Jpalmer95/synapse-learn",

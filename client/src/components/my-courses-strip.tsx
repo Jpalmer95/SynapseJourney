@@ -10,6 +10,7 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { Topic, Category, LearningGoal } from "@shared/schema";
 import { cn } from "@/lib/utils";
 import { Link } from "wouter";
+import { courseUrl } from "@shared/urls";
 
 export interface MyCourseItem {
   topic: Topic;
@@ -123,7 +124,12 @@ export function MyCoursesStrip({ onOpen, className, limit = 8 }: MyCoursesStripP
             <CardContent className="p-3 space-y-2">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <p className="font-medium text-sm leading-snug line-clamp-2">{item.topic.title}</p>
+                  <Link
+                    href={courseUrl(item.topic.id, item.topic.title)}
+                    className="font-medium text-sm leading-snug line-clamp-2 hover:text-primary transition-colors block"
+                  >
+                    {item.topic.title}
+                  </Link>
                   {item.goal?.goalText && (
                     <p className="text-[11px] text-muted-foreground line-clamp-2 mt-0.5">
                       {item.goal.goalText}

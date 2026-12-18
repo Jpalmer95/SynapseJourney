@@ -1,16 +1,11 @@
-import { Suspense, lazy, useRef, useState } from "react";
-import { AnimatePresence } from "framer-motion";
+import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "wouter";
-// The lesson renderer (mermaid, code sandboxes, TTS, quiz) is ~1.3 MB and is only
-// needed once a topic is opened — keep it out of the home page's initial download.
-const RabbitHole = lazy(() =>
-  import("@/components/rabbit-hole").then((m) => ({ default: m.RabbitHole })),
-);
+import { Link, useLocation } from "wouter";
 import { AppLayout } from "@/components/app-layout";
 import { MyCoursesStrip } from "@/components/my-courses-strip";
 import { CourseCreator, type CourseCreatorMode } from "@/components/course-creator";
 import { HomeSearch } from "@/components/home-search";
+import { courseUrl, unitUrl } from "@shared/urls";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -35,9 +30,7 @@ import type { Topic, Category, SotaBottleneck, KnowledgeResource } from "@shared
 
 export function HomePage() {
   const { user } = useAuth();
-  const [selectedTopic, setSelectedTopic] = useState<Topic | null>(null);
-  const [selectedCategory, setSelectedCategory] = useState<Category | undefined>();
-  const [resumeUnitId, setResumeUnitId] = useState<number | undefined>();
+  const [, setLocation] = useLocation();
   const [launchRequest, setLaunchRequest] = useState<{ mode: CourseCreatorMode; nonce: number } | null>(null);
   const signInCtaRef = useRef<HTMLDivElement>(null);
 
@@ -75,16 +68,8 @@ export function HomePage() {
 
   const categoryMap = new Map(categories.map((c) => [c.id, c]));
 
-  const handleDive = (topic: Topic, category?: Category, unitId?: number) => {
-    setSelectedTopic(topic);
-    setSelectedCategory(category || (topic.categoryId ? categoryMap.get(topic.categoryId) : undefined));
-    setResumeUnitId(unitId);
-  };
-
-  const handleBack = () => {
-    setSelectedTopic(null);
-    setSelectedCategory(undefined);
-    setResumeUnitId(undefined);
+  const handleDive = (topic: Topic, _category?: Category, unitId?: number) => {
+    setLocation(unitId ? unitUrl(topic.id, unitId, topic.title) : courseUrl(topic.id, topic.title));
   };
 
   const exploredNodes = (graphData?.nodes || []).filter((n) => n.status !== "unexplored" || n.mastery > 0);
@@ -92,25 +77,7 @@ export function HomePage() {
 
   return (
     <AppLayout mobileTitle="Polymath Command Center">
-      <AnimatePresence mode="wait">
-        {selectedTopic ? (
-          <Suspense
-            fallback={
-              <div className="min-h-[70vh] flex items-center justify-center">
-                <span className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-              </div>
-            }
-          >
-            <RabbitHole
-              key="rabbit-hole"
-              topic={selectedTopic}
-              category={selectedCategory}
-              onBack={handleBack}
-              resumeUnitId={resumeUnitId}
-            />
-          </Suspense>
-        ) : (
-          <div key="command-center" className="min-h-screen pb-24 md:pb-12">
+      <div key="command-center" className="min-h-screen pb-24 md:pb-12">
             {/* Top Hybrid Search & Command Bar */}
             <div className="sticky top-14 md:top-0 z-30 px-4 md:px-8 py-3 bg-background/90 backdrop-blur border-b border-border/50">
               <div className="max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -248,7 +215,7 @@ export function HomePage() {
                     <p className="text-xs text-muted-foreground">
                       Sign in to track your 3D Knowledge Web, create custom JIT/Fusion courses with your own compute, or connect Hermes Agent via MCP.
                     </p>
-                    <Link href="/auth">
+                    <Link href="/signin">
                       <Button size="sm">Sign In / Create Account</Button>
                     </Link>
                   </div>
@@ -439,37 +406,39 @@ export function HomePage() {
                   {topics.slice(0, 16).map((topic) => {
                     const cat = topic.categoryId ? categoryMap.get(topic.categoryId) : undefined;
                     return (
-                      <Card
+                      <Link
                         key={topic.id}
-                        className="cursor-pointer hover:border-primary/50 transition-all bg-card/60 flex flex-col justify-between"
-                        onClick={() => handleDive(topic, cat)}
-                        data-testid={`card-home-topic-${topic.id}`}
+                        href={courseUrl(topic.id, topic.title)}
+                        className="block rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
-                        <CardHeader className="p-4 pb-2">
-                          <div className="flex items-center justify-between gap-2 mb-1">
-                            {cat && (
-                              <Badge variant="secondary" className="text-[10px]">
-                                {cat.name}
+                        <Card
+                          className="h-full cursor-pointer hover:border-primary/50 transition-all bg-card/60 flex flex-col justify-between"
+                          data-testid={`card-home-topic-${topic.id}`}
+                        >
+                          <CardHeader className="p-4 pb-2">
+                            <div className="flex items-center justify-between gap-2 mb-1">
+                              {cat && (
+                                <Badge variant="secondary" className="text-[10px]">
+                                  {cat.name}
+                                </Badge>
+                              )}
+                              <Badge variant="outline" className="text-[10px] capitalize">
+                                {topic.difficulty}
                               </Badge>
-                            )}
-                            <Badge variant="outline" className="text-[10px] capitalize">
-                              {topic.difficulty}
-                            </Badge>
-                          </div>
-                          <CardTitle className="text-base leading-snug line-clamp-1">{topic.title}</CardTitle>
-                        </CardHeader>
-                        <CardContent className="p-4 pt-0">
-                          <p className="text-xs text-muted-foreground line-clamp-2">{topic.description}</p>
-                        </CardContent>
-                      </Card>
+                            </div>
+                            <CardTitle className="text-base leading-snug line-clamp-1">{topic.title}</CardTitle>
+                          </CardHeader>
+                          <CardContent className="p-4 pt-0">
+                            <p className="text-xs text-muted-foreground line-clamp-2">{topic.description}</p>
+                          </CardContent>
+                        </Card>
+                      </Link>
                     );
                   })}
                 </div>
               </div>
             </div>
           </div>
-        )}
-      </AnimatePresence>
     </AppLayout>
   );
 }

@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Dialog, DialogContent, DialogTrigger } from "@/components/ui/dialog";
 import { AppLayout } from "@/components/app-layout";
+import { Link } from "wouter";
 import { useState } from "react";
 
 interface Infographic {
@@ -297,10 +298,10 @@ export default function CollectionPage() {
                     Complete lessons in the Rabbit Hole to earn recap cheat sheets for each topic you master!
                   </p>
                   <Button className="mt-4" asChild>
-                    <a href="/knowledge-map">
+                    <Link href="/map">
                       Start Learning
                       <ChevronRight className="h-4 w-4 ml-1" />
-                    </a>
+                    </Link>
                   </Button>
                 </CardContent>
               </Card>

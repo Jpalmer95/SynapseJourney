@@ -26,6 +26,7 @@ export function serveStatic(app: Express) {
   const spaRoutes = [
     /^\/$/,
     /^\/(map|saved|profile|settings|pathways|achievements|explore|rabbit-hole|collection|open-science|playground|agents|signin|signup)(\/|$)/,
+    /^\/course\/[^/]+(\/unit\/[^/]+)?\/?$/,
     /^\/pathway\/[^/]+\/?$/,
     /^\/practice-test\/[^/]+(\/results\/[^/]+)?\/?$/,
     /^\/reset-password(\/|$)/,

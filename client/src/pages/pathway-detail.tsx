@@ -1,6 +1,7 @@
 import { useState, useMemo } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useParams, useLocation } from "wouter";
+import { courseUrl } from "@shared/urls";
 import { motion } from "framer-motion";
 import {
   ArrowLeft,
@@ -355,8 +356,12 @@ export default function PathwayDetailPage() {
     return s;
   }, [mastered, timeline]);
 
-  const handleTopicClick = (topicId: number) => {
-    setLocation(`/rabbit-hole?topic=${topicId}`);
+  const handleTopicClick = (topicId: number, topicTitle?: string) => {
+    const resolvedTitle =
+      topicTitle ||
+      data?.topics?.find((t) => t.topic?.id === topicId)?.topic?.title ||
+      timeline?.nodesSequential?.find((n) => n.topicId === topicId)?.title;
+    setLocation(courseUrl(topicId, resolvedTitle));
   };
 
   if (error) {
@@ -828,7 +833,7 @@ export default function PathwayDetailPage() {
                       "cursor-pointer hover-elevate transition-all",
                       node.status === "mastered" && "border-emerald-500/40 bg-emerald-500/5",
                     )}
-                    onClick={() => handleTopicClick(node.topicId)}
+                    onClick={() => handleTopicClick(node.topicId, node.title)}
                     data-testid={`impact-node-${node.topicId}`}
                   >
                     <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -909,7 +914,7 @@ export default function PathwayDetailPage() {
                             "cursor-pointer hover-elevate transition-all",
                             node.status === "mastered" && "border-emerald-500/40 bg-emerald-500/5",
                           )}
-                          onClick={() => handleTopicClick(node.topicId)}
+                          onClick={() => handleTopicClick(node.topicId, node.title)}
                           data-testid={`seq-node-${node.topicId}`}
                         >
                           <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">

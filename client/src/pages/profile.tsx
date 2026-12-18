@@ -28,6 +28,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { CoursePoster } from "@/components/course-poster";
 import { useAuth } from "@/hooks/use-auth";
 import { formatDistanceToNow } from "date-fns";
+import { courseUrl } from "@shared/urls";
 
 interface UserStats {
   topicsExplored: number;
@@ -286,10 +287,10 @@ export function ProfilePage() {
               ) : (
                 <div className="space-y-3">
                   {displayRecentTopics.map((topic) => (
-                    <div
+                    <Link
                       key={topic.id}
+                      href={courseUrl(topic.id, topic.title)}
                       className="flex items-center gap-4 p-3 rounded-lg bg-muted/50 hover:bg-muted cursor-pointer transition-colors"
-                      onClick={() => navigate(`/rabbit-hole?topic=${topic.id}`)}
                       data-testid={`recent-topic-${topic.id}`}
                     >
                       <div className="flex-1 min-w-0">
@@ -305,7 +306,7 @@ export function ProfilePage() {
                         </div>
                       </div>
                       <span className="text-[11px] text-muted-foreground shrink-0">{topic.lastAccessed}</span>
-                    </div>
+                    </Link>
                   ))}
                 </div>
               )}
@@ -348,7 +349,7 @@ export function ProfilePage() {
                               {ev.eventType.replace(/_/g, " ")}
                             </Badge>
                             {ev.topicId ? (
-                              <Link href={`/rabbit-hole?topic=${ev.topicId}`}>
+                              <Link href={courseUrl(ev.topicId, ev.topicTitle || ev.metadata?.topicTitle)}>
                                 <span className="font-medium text-primary hover:underline cursor-pointer break-words">
                                   {resolvedTitle}
                                 </span>

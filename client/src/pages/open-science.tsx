@@ -31,6 +31,7 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { Link, useLocation } from "wouter";
 import { formatDistanceToNow } from "date-fns";
+import { courseUrl } from "@shared/urls";
 import type { OpenScienceIdea, Topic, OpenScienceComment, SotaBottleneck, KnowledgeResource } from "@shared/schema";
 
 function stringList(value: unknown): string[] {
@@ -96,7 +97,7 @@ function BottleneckDetail({
             <p>{bottleneck.whyItMatters}</p>
           </div>
           {bottleneck.topicId && bottleneck.topicTitle && (
-            <Link href={`/rabbit-hole?topic=${bottleneck.topicId}`} className="text-primary hover:underline inline-flex items-center gap-1 max-w-full break-words">
+            <Link href={courseUrl(bottleneck.topicId, bottleneck.topicTitle)} className="text-primary hover:underline inline-flex items-center gap-1 max-w-full break-words">
               <Compass className="h-3.5 w-3.5 shrink-0" />
               <span className="min-w-0">Course: {bottleneck.topicTitle}</span>
             </Link>
@@ -871,7 +872,7 @@ export function OpenSciencePage() {
                                 </Badge>
                               )}
                               {idea.topic && (
-                                <Link href={`/rabbit-hole?topic=${idea.topic.id}`} className="max-w-full min-w-0">
+                                <Link href={courseUrl(idea.topic.id, idea.topic.title)} className="max-w-full min-w-0">
                                   <Badge variant="outline" className="max-w-full whitespace-normal text-left text-xs cursor-pointer hover:bg-primary/10">
                                     <LinkIcon className="h-3 w-3 mr-1 shrink-0" />
                                     {idea.topic.title}

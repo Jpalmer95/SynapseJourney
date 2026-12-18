@@ -16,6 +16,7 @@ import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { Link, useLocation } from "wouter";
 import { SrsWidget } from "@/components/srs-widget";
+import { courseUrl } from "@shared/urls";
 
 interface Topic {
   id: number;
@@ -408,7 +409,7 @@ export default function ExplorePage() {
                       transition={{ delay: index * 0.05 }}
                     >
                       {ct.status === "ready" && ct.generatedTopicId ? (
-                        <Link href={`/rabbit-hole?topic=${ct.generatedTopicId}`}>
+                        <Link href={courseUrl(ct.generatedTopicId, ct.title)}>
                           <Card className="hover-elevate cursor-pointer">
                             <CardContent className="p-4">
                               <div className="flex items-center gap-4">
@@ -581,7 +582,7 @@ export default function ExplorePage() {
                             animate={{ opacity: 1, y: 0 }}
                             transition={{ delay: index * 0.03 }}
                           >
-                            <Link href={`/rabbit-hole?topic=${topic.id}`}>
+                            <Link href={courseUrl(topic.id, topic.title)}>
                               <Card className="hover-elevate cursor-pointer h-full">
                                 <CardContent className="p-4">
                                   <div className="flex items-start gap-3">

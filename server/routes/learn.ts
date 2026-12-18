@@ -20,6 +20,7 @@ import {
   computeNextRefreshDue,
   isTechnicalStemSubject,
 } from "@shared/provenance";
+import { courseUrl } from "@shared/urls";
 
 function mapCreditOrByokError(err: any): { status: number; code: string; message: string } | null {
   const msg = err?.message || String(err);
@@ -1070,6 +1071,7 @@ export function registerLearnRoutes(app: Express) {
 
       res.status(201).json({
         topic,
+        courseUrl: courseUrl(topic.id, topic.title),
         unitsCreated: createdUnits.length,
         unitsTotal: allUnits.length,
         goal,

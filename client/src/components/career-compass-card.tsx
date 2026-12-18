@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useLocation } from "wouter";
+import { courseUrl } from "@shared/urls";
 import {
   Compass,
   Sparkles,
@@ -222,7 +223,7 @@ export function CareerCompassCard({ onSelectRoadmapGoal }: CareerCompassCardProp
         description: `Opening ${payload.topic?.title || rec.title}`,
       });
       if (payload.topic?.id) {
-        setLocation(`/rabbit-hole?topic=${payload.topic.id}`);
+        setLocation(courseUrl(payload.topic.id, payload.topic.title));
       }
     } catch (err: any) {
       toast({

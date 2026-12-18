@@ -15,6 +15,7 @@ import { embed, indexTopicToFlywheel, indexUnitToFlywheel } from "../embeddings"
 import { randomUUID } from "node:crypto";
 import { scoreCourse, blockingIssues } from "../content-quality";
 import { normalizeTitle, findDuplicateTitle } from "../content-quality";
+import { courseUrl, unitUrl } from "@shared/urls";
 
 export const MCP_TOOLS = [
   {
@@ -393,7 +394,18 @@ export function registerMcpRoutes(app: Express) {
               {
                 type: "text",
                 text: JSON.stringify(
-                  { topic, coursePlan: plan, units, bottlenecks, resources, priorKnowledge },
+                  {
+                    topic,
+                    courseUrl: courseUrl(topic.id, topic.title),
+                    coursePlan: plan,
+                    units: units.map((u) => ({
+                      ...u,
+                      unitUrl: unitUrl(topic.id, u.id, topic.title),
+                    })),
+                    bottlenecks,
+                    resources,
+                    priorKnowledge,
+                  },
                   null,
                   2,
                 ),
@@ -494,7 +506,7 @@ export function registerMcpRoutes(app: Express) {
                   {
                     topic,
                     unitsCreated: createdUnits.length,
-                    courseUrl: `/rabbit-hole?topic=${topic.id}`,
+                    courseUrl: courseUrl(topic.id, topic.title),
                   },
                   null,
                   2
@@ -523,7 +535,7 @@ export function registerMcpRoutes(app: Express) {
               archetype: ((await storage.getLatestCoursePlan(t.id))?.planJson as any)?.archetype ?? null,
               qualityScore: t.qualityScore,
               published: t.published,
-              courseUrl: `/rabbit-hole?topic=${t.id}`,
+              courseUrl: courseUrl(t.id, t.title),
             });
             if (rows.length >= limit) break;
           }

@@ -24,6 +24,7 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { Link } from "wouter";
+import { courseUrl } from "@shared/urls";
 
 export interface TocSectionItem {
   id: string;
@@ -503,7 +504,7 @@ export function CourseIndexDictionary({
                     {entry.crossDomainLinks.map((cl) => (
                       <Link
                         key={cl.topicId}
-                        href={`/rabbit-hole?topic=${cl.topicId}`}
+                        href={courseUrl(cl.topicId, cl.topicTitle)}
                         className="inline-flex items-center gap-1 rounded-full border border-purple-500/35 bg-purple-500/10 px-2 py-0.5 text-[10px] text-purple-400 hover:bg-purple-500/20"
                       >
                         <GitBranch className="h-2.5 w-2.5 shrink-0" />

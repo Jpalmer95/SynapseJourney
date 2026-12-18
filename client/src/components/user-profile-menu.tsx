@@ -1,4 +1,4 @@
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -9,10 +9,23 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { LogOut, User, Settings } from "lucide-react";
+import { LogOut, LogIn, User, Settings } from "lucide-react";
 
 export function UserProfileMenu() {
-  const { user, logout } = useAuth();
+  const { user, isAuthenticated, logout } = useAuth();
+  const [location] = useLocation();
+
+  if (!isAuthenticated) {
+    const next = `${location}${window.location.search || ""}`;
+    return (
+      <Button asChild size="sm" variant="outline" data-testid="button-sign-in-menu">
+        <Link href={`/signin?next=${encodeURIComponent(next)}`}>
+          <LogIn className="mr-1.5 h-3.5 w-3.5" />
+          Sign in
+        </Link>
+      </Button>
+    );
+  }
 
   return (
     <DropdownMenu>

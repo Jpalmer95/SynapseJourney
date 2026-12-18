@@ -1,6 +1,8 @@
-import { useState, useCallback, useMemo, useEffect } from "react";
+import { useState, useCallback, useMemo, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useQuery, useMutation } from "@tanstack/react-query";
+import { Link, useLocation } from "wouter";
+import { Helmet } from "react-helmet-async";
 import {
   ArrowLeft,
   MessageCircle,
@@ -30,6 +32,7 @@ import {
   ShoppingCart,
   Gift,
   Copy,
+  Share2,
   Coffee,
   Wallet,
   Star,
@@ -92,6 +95,8 @@ import { CourseScratchSheet } from "@/components/course-scratch-sheet";
 import { CourseIndexDictionary } from "@/components/course-index-dictionary";
 import { FirstPrinciplesPanel } from "@/components/first-principles-panel";
 import { buildCourseWordMonographHtml, triggerWordDownload } from "@/lib/word-export";
+import { useAuth } from "@/hooks/use-auth";
+import { courseUrl, unitUrl } from "@shared/urls";
 import type { Topic, Category, LessonContent, NextGenContent } from "@shared/schema";
 
 interface LessonUnit {
@@ -126,14 +131,21 @@ interface LessonOutlineResponse {
   units: LessonUnit[];
   mastery: TopicMastery;
   isAdmin?: boolean; // Admin status for bypass unlock requirements
+  isPublic?: boolean;
 }
 
 interface RabbitHoleProps {
   topic: Topic;
   category?: Category;
   onBack: () => void;
-  /** Jump into a specific unit when resuming continuum */
+  /** Jump into a specific unit when resuming continuum (uncontrolled fallback) */
   resumeUnitId?: number;
+  /** URL-controlled active unit ID (null = course outline, number = unit view, undefined = uncontrolled) */
+  activeUnitId?: number | null;
+  /** Called when navigating into a specific lesson unit so the URL updates to /course/:id-:slug/unit/:unitId */
+  onSelectUnit?: (unit: LessonUnit) => void;
+  /** Called when navigating back from a unit to the course outline (/course/:id-:slug) */
+  onClearUnit?: (opts?: { replace?: boolean }) => void;
 }
 
 const DEPTH_MODES = [
@@ -206,7 +218,18 @@ function parseUnitTierLabel(outline?: string | null): { cleanOutline: string; ti
   return { cleanOutline: outline };
 }
 
-export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHoleProps) {
+export function RabbitHole({
+  topic,
+  category,
+  onBack,
+  resumeUnitId,
+  activeUnitId,
+  onSelectUnit,
+  onClearUnit,
+}: RabbitHoleProps) {
+  const [, setLocation] = useLocation();
+  const { isAuthenticated } = useAuth();
+  const isUnitUrlControlled = activeUnitId !== undefined;
   const [showChat, setShowChat] = useState(false);
   const [showScratchSheet, setShowScratchSheet] = useState(false);
   const [showCourseIndex, setShowCourseIndex] = useState(false);
@@ -216,7 +239,9 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
   const [pendingScrollAnchor, setPendingScrollAnchor] = useState<string | null>(null);
   const [selectionPrompt, setSelectionPrompt] = useState<{ text: string; context: string } | null>(null);
   const [showSurveyFormalism, setShowSurveyFormalism] = useState(false);
-  const [selectedUnit, setSelectedUnit] = useState<LessonUnit | null>(null);
+  const [localSelectedUnit, setLocalSelectedUnit] = useState<LessonUnit | null>(null);
+  const [copiedShareKey, setCopiedShareKey] = useState<string | null>(null);
+  const startedUnitsRef = useRef<Set<number>>(new Set());
   const [activeTab, setActiveTab] = useState("beginner");
   const [quizAnswers, setQuizAnswers] = useState<Record<number, number>>({});
   const [quizSubmitted, setQuizSubmitted] = useState(false);
@@ -291,6 +316,7 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
   // Fetch saved cards to check if this topic's card is saved
   const { data: savedTopics = [] } = useQuery<{ card: { id: number; topicId: number } }[]>({
     queryKey: ["/api/saved"],
+    enabled: isAuthenticated,
   });
 
   // Find the card for this topic (if it exists)
@@ -323,9 +349,79 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
   });
 
   // Fetch lesson outline
-  const { data: lessonData, isLoading } = useQuery<LessonOutlineResponse>({
+  const { data: lessonData, isLoading, isFetching: isOutlineFetching } = useQuery<LessonOutlineResponse>({
     queryKey: ["/api/lessons", topic.id, "outline"],
   });
+
+  // Derive active unit from URL in controlled mode (CoursePage), falling back to optimistic local selection
+  const selectedUnit: LessonUnit | null = useMemo(() => {
+    if (!isUnitUrlControlled) return localSelectedUnit;
+    if (activeUnitId === null) return null;
+    const fromOutline = lessonData?.units?.find((u) => u.id === activeUnitId);
+    if (fromOutline) return fromOutline;
+    if (localSelectedUnit && localSelectedUnit.id === activeUnitId) return localSelectedUnit;
+    return null;
+  }, [isUnitUrlControlled, activeUnitId, lessonData?.units, localSelectedUnit]);
+
+  const selectUnit = useCallback(
+    (unit: LessonUnit) => {
+      setLocalSelectedUnit(unit);
+      if (isUnitUrlControlled) {
+        onSelectUnit?.(unit);
+      }
+    },
+    [isUnitUrlControlled, onSelectUnit],
+  );
+
+  const clearUnit = useCallback(
+    (opts?: { replace?: boolean }) => {
+      setLocalSelectedUnit(null);
+      if (isUnitUrlControlled) {
+        onClearUnit?.(opts);
+      }
+    },
+    [isUnitUrlControlled, onClearUnit],
+  );
+
+  const handleShareLink = useCallback(
+    async (unit?: LessonUnit | null) => {
+      const path = unit
+        ? unitUrl(topic.id, unit.id, topic.title)
+        : courseUrl(topic.id, topic.title);
+      const fullUrl = `${window.location.origin}${path}`;
+      const key = unit ? `unit-${unit.id}` : "course";
+      try {
+        await navigator.clipboard.writeText(fullUrl);
+      } catch {
+        const ta = document.createElement("textarea");
+        ta.value = fullUrl;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand("copy");
+        } finally {
+          document.body.removeChild(ta);
+        }
+      }
+      setCopiedShareKey(key);
+      window.setTimeout(() => {
+        setCopiedShareKey((prev) => (prev === key ? null : prev));
+      }, 2000);
+      toast({
+        title: unit ? "Lesson link copied" : "Course link copied",
+        description: fullUrl,
+      });
+    },
+    [topic.id, topic.title, toast],
+  );
+
+  // Reset per-course unit tracking if topic changes without remount
+  useEffect(() => {
+    startedUnitsRef.current = new Set();
+    setLocalSelectedUnit(null);
+  }, [topic.id]);
 
   // Phase 9: per-topic learning prefs + course plan OER + Unified Knowledge Ledger prior knowledge
   const { data: topicPrefs } = useQuery<{
@@ -338,6 +434,7 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
     audioPreloadMode?: "off" | "lookahead_2" | "full_course";
   }>({
     queryKey: ["/api/learn/topics", topic.id, "prefs"],
+    enabled: isAuthenticated,
   });
 
   const { data: priorKnowledge } = useQuery<{
@@ -374,6 +471,7 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
     streamBreakdown: Record<string, number>;
   }>({
     queryKey: ["/api/learn/topics", topic.id, "prior-knowledge"],
+    enabled: isAuthenticated,
     retry: false,
   });
 
@@ -488,7 +586,7 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
             : "Branch updated.",
       });
       if (data.firstNewUnit && !selectedUnit) {
-        setSelectedUnit(data.firstNewUnit);
+        selectUnit(data.firstNewUnit);
       }
     },
     onError: (err: any) => {
@@ -724,6 +822,7 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
   // Fetch user XP
   const { data: userXp } = useQuery<{ totalXp: number; level: number; progress: number }>({
     queryKey: ["/api/user/xp"],
+    enabled: isAuthenticated,
   });
 
   // Spawn a sub-topic as a linked course when clicked from a decomposed curriculum
@@ -746,7 +845,7 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
         description: `Opening "${data.topic?.title}"...`,
       });
       if (data.topic?.id) {
-        window.location.href = `/rabbit-hole?topic=${data.topic.id}`;
+        setLocation(courseUrl(data.topic.id, data.topic.title));
       }
     },
     onError: (err: any) => {
@@ -780,6 +879,7 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
     updatedAt: string;
   } | null>({
     queryKey: ["/api/user/nova-coins"],
+    enabled: isAuthenticated,
   });
 
   // Submit idea mutation
@@ -986,7 +1086,7 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
       queryClient.invalidateQueries({ queryKey: ["/api/learn/continue"] });
       
       // Close content view and reset quiz state
-      setSelectedUnit(null);
+      clearUnit();
       setQuizAnswers({});
       setQuizSubmitted(false);
     },
@@ -1025,15 +1125,66 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
         });
         return;
       }
-      setSelectedUnit(target);
+      selectUnit(target);
       setActiveTab(target.difficulty);
-      startLessonMutation.mutate(target.id);
+      if (isAuthenticated && !startedUnitsRef.current.has(target.id)) {
+        startedUnitsRef.current.add(target.id);
+        startLessonMutation.mutate(target.id);
+      }
       if (anchorText) {
         setPendingScrollAnchor(anchorText);
       }
     },
-    [lessonData?.units, startLessonMutation, toast],
+    [lessonData?.units, selectUnit, isAuthenticated, startLessonMutation, toast],
   );
+
+  // Sync URL-navigated units (direct link, refresh, browser Back/Forward):
+  // - Record lesson start once per visit when authenticated
+  // - Redirect cleanly back to course outline if the URL points to a locked or non-existent unit
+  useEffect(() => {
+    if (!isUnitUrlControlled || !activeUnitId) return;
+    if (isLoading || !lessonData) return;
+
+    const unit = lessonData.units.find((u) => u.id === activeUnitId);
+    if (!unit) {
+      // Avoid clearing a freshly appended Depth/Breadth branch while outline refetches
+      if (!isOutlineFetching && localSelectedUnit?.id !== activeUnitId) {
+        toast({
+          title: "Lesson not found",
+          description: "Showing the full course outline instead.",
+        });
+        clearUnit({ replace: true });
+      }
+      return;
+    }
+
+    if (unit.locked) {
+      setActiveTab(unit.difficulty);
+      toast({
+        title: "Lesson Locked",
+        description: "Complete earlier lessons to unlock this level.",
+        variant: "destructive",
+      });
+      clearUnit({ replace: true });
+      return;
+    }
+
+    setActiveTab(unit.difficulty);
+    if (isAuthenticated && !startedUnitsRef.current.has(unit.id)) {
+      startedUnitsRef.current.add(unit.id);
+      startLessonMutation.mutate(unit.id);
+    }
+  }, [
+    isUnitUrlControlled,
+    activeUnitId,
+    isLoading,
+    isOutlineFetching,
+    lessonData,
+    localSelectedUnit?.id,
+    isAuthenticated,
+    clearUnit,
+    toast,
+  ]);
 
   // Reset quiz and UI state whenever the selected unit changes
   useEffect(() => {
@@ -1044,23 +1195,30 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
       setShowResources(depthMode === "deep" || paceMode === "rigorous");
       setShowSurveyFormalism(false);
       setOnDemandQuiz(null);
+      if (!pendingScrollAnchor) {
+        window.scrollTo(0, 0);
+      }
     }
   }, [selectedUnit?.id, depthMode, paceMode]);
 
-  // Auto-resume continuum into last unit once outline loads
+  // Auto-resume continuum into last unit once outline loads (uncontrolled fallback)
   useEffect(() => {
+    if (isUnitUrlControlled) return;
     if (resumeApplied || !resumeUnitId || !lessonData?.units?.length) return;
     const unit = lessonData.units.find((u) => u.id === resumeUnitId);
     if (unit && !unit.locked) {
-      setSelectedUnit(unit);
+      selectUnit(unit);
       setActiveTab(unit.difficulty);
-      startLessonMutation.mutate(unit.id);
+      if (isAuthenticated && !startedUnitsRef.current.has(unit.id)) {
+        startedUnitsRef.current.add(unit.id);
+        startLessonMutation.mutate(unit.id);
+      }
       setResumeApplied(true);
     } else if (unit?.locked) {
       setActiveTab(unit.difficulty);
       setResumeApplied(true);
     }
-  }, [resumeUnitId, lessonData?.units, resumeApplied]);
+  }, [isUnitUrlControlled, resumeUnitId, lessonData?.units, resumeApplied, selectUnit, isAuthenticated]);
 
   const handleStartUnit = (unit: LessonUnit) => {
     if (unit.locked) {
@@ -1072,8 +1230,11 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
       return;
     }
     setBlankSheetActive(false);
-    setSelectedUnit(unit);
-    startLessonMutation.mutate(unit.id);
+    selectUnit(unit);
+    if (isAuthenticated && !startedUnitsRef.current.has(unit.id)) {
+      startedUnitsRef.current.add(unit.id);
+      startLessonMutation.mutate(unit.id);
+    }
   };
 
   const handleSubmitQuiz = () => {
@@ -1393,13 +1554,16 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
       >
+        <Helmet>
+          <title>{selectedUnit.title} · {topic.title} — SynapseJourney</title>
+        </Helmet>
         <header className="sticky top-0 z-40 bg-background/80 backdrop-blur-lg border-b border-border overflow-x-hidden">
           <div className="flex items-center gap-2 sm:gap-4 px-4 py-3 md:px-8 flex-wrap">
             <Button
               variant="ghost"
               size="icon"
               onClick={() => {
-                setSelectedUnit(null);
+                clearUnit();
                 setQuizAnswers({});
                 setQuizSubmitted(false);
               }}
@@ -1441,6 +1605,23 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
                 </button>
               ))}
             </div>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void handleShareLink(selectedUnit)}
+              className="gap-1.5 shrink-0 text-xs"
+              title="Copy direct shareable link to this lesson"
+              data-testid="button-share-unit"
+            >
+              {copiedShareKey === `unit-${selectedUnit.id}` ? (
+                <Check className="h-3.5 w-3.5 text-emerald-500" />
+              ) : (
+                <Share2 className="h-3.5 w-3.5" />
+              )}
+              <span className="hidden sm:inline">
+                {copiedShareKey === `unit-${selectedUnit.id}` ? "Copied" : "Share"}
+              </span>
+            </Button>
             <Button
               variant="outline"
               size="sm"
@@ -2605,14 +2786,37 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
                       )}
                     </div>
                     <div className="space-y-3">
-                      {lessonContent.crossLinks.map((link, i) => (
-                        <Card key={i} className="border-purple-500/20 bg-purple-500/5 overflow-hidden w-full">
-                          <CardContent className="p-3 sm:p-4 overflow-hidden">
-                            <p className="font-medium text-purple-600 dark:text-purple-400 break-words [overflow-wrap:anywhere] [word-break:break-word]">{link.topicTitle}</p>
-                            <p className="text-sm text-muted-foreground mt-1 break-words [overflow-wrap:anywhere] [word-break:break-word]">{link.connection}</p>
-                          </CardContent>
-                        </Card>
-                      ))}
+                      {lessonContent.crossLinks.map((link, i) => {
+                        const cardInner = (
+                          <Card
+                            className={cn(
+                              "border-purple-500/20 bg-purple-500/5 overflow-hidden w-full",
+                              link.topicId > 0 && "transition-colors hover:border-purple-500/50 hover:bg-purple-500/10 cursor-pointer",
+                            )}
+                          >
+                            <CardContent className="p-3 sm:p-4 overflow-hidden">
+                              <div className="flex items-center justify-between gap-2">
+                                <p className="font-medium text-purple-600 dark:text-purple-400 break-words [overflow-wrap:anywhere] [word-break:break-word]">
+                                  {link.topicTitle}
+                                </p>
+                                {link.topicId > 0 && (
+                                  <ArrowRight className="h-3.5 w-3.5 text-purple-500 shrink-0" />
+                                )}
+                              </div>
+                              <p className="text-sm text-muted-foreground mt-1 break-words [overflow-wrap:anywhere] [word-break:break-word]">
+                                {link.connection}
+                              </p>
+                            </CardContent>
+                          </Card>
+                        );
+                        return link.topicId > 0 ? (
+                          <Link key={i} href={courseUrl(link.topicId, link.topicTitle)} className="block">
+                            {cardInner}
+                          </Link>
+                        ) : (
+                          <div key={i}>{cardInner}</div>
+                        );
+                      })}
                     </div>
                   </section>
                   );
@@ -2929,7 +3133,7 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
                   <Button
                     size="sm"
                     onClick={() => {
-                      window.location.assign("/settings");
+                      setLocation("/settings");
                     }}
                     data-testid="button-unit-error-settings"
                   >
@@ -3054,6 +3258,21 @@ export function RabbitHole({ topic, category, onBack, resumeUnitId }: RabbitHole
               >
                 <Heart className={cn("h-3.5 w-3.5", isSaved && "fill-current")} />
                 <span className="text-xs">{isSaved ? "Saved" : "Save"}</span>
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void handleShareLink(null)}
+                className="h-7 gap-1.5 px-2"
+                title="Copy shareable link to this course"
+                data-testid="button-share-course-header"
+              >
+                {copiedShareKey === "course" ? (
+                  <Check className="h-3.5 w-3.5 text-emerald-500" />
+                ) : (
+                  <Share2 className="h-3.5 w-3.5" />
+                )}
+                <span className="text-xs">{copiedShareKey === "course" ? "Copied" : "Share"}</span>
               </Button>
             </div>
             <h1 className="text-lg font-semibold truncate">{topic.title}</h1>

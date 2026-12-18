@@ -11,7 +11,7 @@ import {
   Play,
   BookOpen,
 } from "lucide-react";
-import { useLocation, useSearch } from "wouter";
+import { useLocation, useSearch, Link } from "wouter";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -32,9 +32,10 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Progress } from "@/components/ui/progress";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { KnowledgeCard, Topic, Category } from "@shared/schema";
 import type { MyCourseItem } from "@/components/my-courses-strip";
+import { courseUrl } from "@shared/urls";
 import { cn } from "@/lib/utils";
 
 interface SavedItem {
@@ -55,6 +56,12 @@ export function SavedPage() {
   const initialTab = (params.get("tab") === "cards" ? "cards" : "courses") as Tab;
   const [tab, setTab] = useState<Tab>(initialTab);
   const { toast } = useToast();
+
+  // Keep tab synced when browser Back/Forward changes ?tab=
+  useEffect(() => {
+    const urlTab: Tab = new URLSearchParams(searchString).get("tab") === "cards" ? "cards" : "courses";
+    setTab((prev) => (prev === urlTab ? prev : urlTab));
+  }, [searchString]);
 
   const { data: savedItems, isLoading: cardsLoading } = useQuery<SavedItem[]>({
     queryKey: ["/api/saved"],
@@ -258,12 +265,14 @@ export function SavedPage() {
                         </div>
                       </div>
                       <Button
+                        asChild
                         className="w-full gap-1.5"
-                        onClick={() => navigate(`/rabbit-hole?topic=${item.topic.id}`)}
                         data-testid={`button-open-library-course-${item.topic.id}`}
                       >
-                        <Play className="h-4 w-4" />
-                        {item.progressPercent > 0 ? "Continue" : "Open course"}
+                        <Link href={courseUrl(item.topic.id, item.topic.title)}>
+                          <Play className="h-4 w-4" />
+                          {item.progressPercent > 0 ? "Continue" : "Open course"}
+                        </Link>
                       </Button>
                       <Button
                         variant="ghost"
@@ -379,14 +388,16 @@ export function SavedPage() {
                     <div className="flex items-center justify-between pt-2 border-t border-border">
                       <span className="text-xs text-muted-foreground">From: {item.topic.title}</span>
                       <Button
+                        asChild
                         variant="ghost"
                         size="sm"
                         className="gap-1"
-                        onClick={() => navigate(`/rabbit-hole?topic=${item.topic.id}`)}
                         data-testid={`button-explore-${item.card.id}`}
                       >
-                        Explore
-                        <ExternalLink className="h-3 w-3" />
+                        <Link href={courseUrl(item.topic.id, item.topic.title)}>
+                          Explore
+                          <ExternalLink className="h-3 w-3" />
+                        </Link>
                       </Button>
                     </div>
                   </CardContent>

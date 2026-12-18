@@ -21,6 +21,8 @@ import { Slider } from "@/components/ui/slider";
 import { Badge } from "@/components/ui/badge";
 import { useTTS } from "@/hooks/use-tts";
 import { cn } from "@/lib/utils";
+import { Link } from "wouter";
+import { courseUrl, unitUrl } from "@shared/urls";
 
 function formatClock(sec: number): string {
   if (!Number.isFinite(sec) || sec <= 0) return "0:00";
@@ -147,6 +149,16 @@ export function TTSMiniPlayer() {
       ? ` · ${currentSectionIndex + 1}/${totalSections}`
       : "";
 
+  const activeCourseHref = (() => {
+    if (!courseQueue.activeTopicId) return null;
+    const currentQueueUnit =
+      courseQueue.currentUnitIndex >= 0 ? courseQueue.units[courseQueue.currentUnitIndex] : undefined;
+    const title = courseQueue.courseTitle || activeCourseTitle || undefined;
+    return currentQueueUnit?.unitId
+      ? unitUrl(courseQueue.activeTopicId, currentQueueUnit.unitId, title)
+      : courseUrl(courseQueue.activeTopicId, title);
+  })();
+
   const handleQuickSwitchEngine = async (target: "synapse_cloud" | "browser") => {
     stop();
     await setServerVoicePreset(target);
@@ -171,10 +183,21 @@ export function TTSMiniPlayer() {
 
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-1.5 flex-wrap">
-              <p className="text-xs font-medium truncate max-w-[230px] sm:max-w-[300px]">
-                {statusHeadline}
-                {counterSuffix}
-              </p>
+              {activeCourseHref ? (
+                <Link
+                  href={activeCourseHref}
+                  className="text-xs font-medium truncate max-w-[230px] sm:max-w-[300px] hover:text-primary hover:underline transition-colors"
+                  title="Jump to this lesson"
+                >
+                  {statusHeadline}
+                  {counterSuffix}
+                </Link>
+              ) : (
+                <p className="text-xs font-medium truncate max-w-[230px] sm:max-w-[300px]">
+                  {statusHeadline}
+                  {counterSuffix}
+                </p>
+              )}
               <Badge variant="outline" className="text-[10px] px-1.5 py-0 h-4 shrink-0">
                 {engineLabel}
               </Badge>

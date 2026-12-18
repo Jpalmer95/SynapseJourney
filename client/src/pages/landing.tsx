@@ -16,6 +16,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Link } from "wouter";
+import { courseUrl } from "@shared/urls";
 import type { Topic } from "@shared/schema";
 
 const features = [
@@ -237,8 +239,8 @@ export function LandingPage() {
               <ul className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-10" data-testid="landing-catalog">
                 {sampleTopics.map((topic) => (
                   <li key={topic.id}>
-                    <a
-                      href={`/signin?next=${encodeURIComponent("/explore")}`}
+                    <Link
+                      href={courseUrl(topic.id, topic.title)}
                       className="block h-full rounded-xl border border-border bg-card p-5 hover:border-primary/50 hover:bg-muted/40 transition-colors focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <div className="flex items-start justify-between gap-3 mb-2">
@@ -248,7 +250,7 @@ export function LandingPage() {
                         </Badge>
                       </div>
                       <p className="text-sm text-muted-foreground line-clamp-3">{topic.description}</p>
-                    </a>
+                    </Link>
                   </li>
                 ))}
               </ul>

@@ -24,7 +24,8 @@ export function AuthPage({
   initialMode?: "login" | "register";
 }) {
   // Where to go after a successful sign-in: the page the visitor originally asked for.
-  const postAuthDestination = nextPath && nextPath.startsWith("/") ? nextPath : "/";
+  const postAuthDestination =
+    nextPath && nextPath.startsWith("/") && !nextPath.startsWith("//") ? nextPath : "/";
   const [mode, setMode] = useState<"login" | "register" | "forgot">(initialMode);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");

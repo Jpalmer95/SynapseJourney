@@ -16,6 +16,7 @@
     "check:ledger": "tsx scripts/ledger-selftest.ts",
     "check:oauth": "tsx scripts/oauth-selftest.ts",
     "check:credits": "tsx scripts/credits-selftest.ts",
+    "check:urls": "tsx scripts/urls-selftest.ts",
     "ensure:plans": "tsx scripts/ensure-plans.ts"
   },
   "dependencies": {
