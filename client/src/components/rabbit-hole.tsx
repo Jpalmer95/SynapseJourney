@@ -2787,30 +2787,43 @@ export function RabbitHole({
                     </div>
                     <div className="space-y-3">
                       {lessonContent.crossLinks.map((link, i) => {
+                        const isCourseLink = link.topicId > 0;
                         const cardInner = (
                           <Card
                             className={cn(
                               "border-purple-500/20 bg-purple-500/5 overflow-hidden w-full",
-                              link.topicId > 0 && "transition-colors hover:border-purple-500/50 hover:bg-purple-500/10 cursor-pointer",
+                              isCourseLink && "transition-colors group-hover:border-purple-500/50 group-hover:bg-purple-500/10 cursor-pointer",
                             )}
                           >
                             <CardContent className="p-3 sm:p-4 overflow-hidden">
-                              <div className="flex items-center justify-between gap-2">
-                                <p className="font-medium text-purple-600 dark:text-purple-400 break-words [overflow-wrap:anywhere] [word-break:break-word]">
+                              <div className="flex items-start justify-between gap-2 flex-wrap">
+                                <p className="font-medium text-purple-600 dark:text-purple-400 break-words [overflow-wrap:anywhere] [word-break:break-word] flex-1 min-w-0">
                                   {link.topicTitle}
                                 </p>
-                                {link.topicId > 0 && (
-                                  <ArrowRight className="h-3.5 w-3.5 text-purple-500 shrink-0" />
+                                {isCourseLink && (
+                                  <span
+                                    className="inline-flex items-center gap-1 rounded-full border border-purple-500/35 bg-purple-500/10 px-2.5 py-0.5 text-[11px] font-medium text-purple-600 dark:text-purple-300 shrink-0 transition-colors group-hover:bg-purple-500/20 group-hover:border-purple-500/60"
+                                    data-testid={`badge-crosslink-course-${link.topicId}`}
+                                  >
+                                    <BookOpen className="h-3 w-3 shrink-0" />
+                                    <span>Open course</span>
+                                    <ArrowRight className="h-3 w-3 shrink-0 transition-transform group-hover:translate-x-0.5" />
+                                  </span>
                                 )}
                               </div>
-                              <p className="text-sm text-muted-foreground mt-1 break-words [overflow-wrap:anywhere] [word-break:break-word]">
+                              <p className="text-sm text-muted-foreground mt-1.5 break-words [overflow-wrap:anywhere] [word-break:break-word]">
                                 {link.connection}
                               </p>
                             </CardContent>
                           </Card>
                         );
-                        return link.topicId > 0 ? (
-                          <Link key={i} href={courseUrl(link.topicId, link.topicTitle)} className="block">
+                        return isCourseLink ? (
+                          <Link
+                            key={i}
+                            href={courseUrl(link.topicId, link.topicTitle)}
+                            title={`Open the "${link.topicTitle}" course`}
+                            className="block group"
+                          >
                             {cardInner}
                           </Link>
                         ) : (
@@ -2938,17 +2951,34 @@ export function RabbitHole({
                 {lessonContent.externalResources && lessonContent.externalResources.length > 0 && (
                   <section className="min-w-0 w-full" data-testid="section-external-resources">
                     <button
-                      className="flex items-center gap-2 mb-3 w-full text-left group"
+                      type="button"
+                      aria-expanded={showResources}
+                      className="flex items-center justify-between gap-3 w-full text-left rounded-xl border border-emerald-500/25 bg-emerald-500/5 hover:bg-emerald-500/10 hover:border-emerald-500/45 px-4 py-3 transition-colors group"
                       onClick={() => setShowResources(r => !r)}
                       data-testid="button-toggle-resources"
                     >
-                      <ExternalLink className="h-5 w-5 text-emerald-500 shrink-0" />
-                      <h2 className="text-xl font-semibold flex-1">Go Deeper</h2>
-                      <Badge variant="secondary" className="text-xs">{lessonContent.externalResources.length} resources</Badge>
-                      {showResources
-                        ? <ChevronUp className="h-4 w-4 text-muted-foreground" />
-                        : <ChevronDown className="h-4 w-4 text-muted-foreground" />
-                      }
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <ExternalLink className="h-5 w-5 text-emerald-500 shrink-0" />
+                        <div className="min-w-0">
+                          <h2 className="text-lg font-semibold leading-tight">Go Deeper</h2>
+                          <p className="text-xs text-muted-foreground">
+                            Curated papers, courses, books &amp; videos for further reading
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <Badge
+                          variant="outline"
+                          className="text-xs border-emerald-500/35 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300"
+                        >
+                          {showResources ? "Hide" : "Show"} {lessonContent.externalResources.length}{" "}
+                          {lessonContent.externalResources.length === 1 ? "resource" : "resources"}
+                        </Badge>
+                        {showResources
+                          ? <ChevronUp className="h-4 w-4 text-emerald-500 shrink-0" />
+                          : <ChevronDown className="h-4 w-4 text-emerald-500 shrink-0" />
+                        }
+                      </div>
                     </button>
                     <AnimatePresence>
                       {showResources && (
@@ -2959,7 +2989,7 @@ export function RabbitHole({
                           transition={{ duration: 0.2 }}
                           className="overflow-hidden"
                         >
-                          <div className="space-y-3">
+                          <div className="space-y-3 mt-3">
                             {lessonContent.externalResources.map((resource: any, i: number) => {
                               const typeIcon = resource.type === "video"
                                 ? <Video className="h-4 w-4 shrink-0 text-red-500" />

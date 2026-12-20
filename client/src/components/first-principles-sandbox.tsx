@@ -400,7 +400,7 @@ export function FirstPrinciplesSandbox({
     }
   };
 
-  return (
+  const sandboxCard = (
     <Card
       className="border-cyan-500/30 bg-gradient-to-br from-cyan-500/5 via-background to-amber-500/5"
       data-testid={`section-first-principles-sandbox${lockedDomain ? `-${lockedDomain}` : ""}`}
@@ -952,4 +952,21 @@ export function FirstPrinciplesSandbox({
       )}
     </Card>
   );
+
+  if (mode === "lesson") {
+    return (
+      <section className="min-w-0 w-full space-y-3" data-testid="section-interactive-lab">
+        <div className="flex items-center gap-2">
+          <Sliders className="h-5 w-5 text-cyan-500 shrink-0" />
+          <h2 className="text-xl font-semibold flex-1">Interactive Lab</h2>
+          <span className="text-xs text-muted-foreground hidden sm:inline">
+            Hands-on simulation for this topic
+          </span>
+        </div>
+        {sandboxCard}
+      </section>
+    );
+  }
+
+  return sandboxCard;
 }
